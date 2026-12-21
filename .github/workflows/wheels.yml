@@ -2,18 +2,29 @@ name: Wheels
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
     paths:
       - ".github/workflows/wheels.yml"
+      - "CMakeLists.txt"
       - "pyproject.toml"
       - "cxx/**"
       - "third_party/KMCLib/**"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CIBUILDWHEEL_VERSION: "4.3.5"
 
 jobs:
+  # Gate tag releases on the full CI workflow without duplicating CI on main pushes.
+  ci:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
   build_wheels:
     name: wheels (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -41,15 +52,15 @@ jobs:
       CIBW_TEST_SKIP: ${{ matrix.manylinux == 'manylinux2014' && 'cp314-*' || '' }}
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_target }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
 
       - name: Build the wheels
         run: uvx cibuildwheel==${{ env.CIBUILDWHEEL_VERSION }} --output-dir wheelhouse
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.name }}
           path: wheelhouse/*.whl
@@ -58,22 +69,22 @@ jobs:
     name: sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv build --sdist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdist
           path: dist/*.tar.gz
 
-  # Release jobs (tags only).  Both wait for every wheel and the sdist, and
+  # Release jobs (tags only).  Both wait for CI, every wheel and the sdist, and
   # neither runs unless the tag matches the version in the package.
   check_tag:
     name: tag matches __version__
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/pykmclib/__init__.py)
           if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
@@ -83,18 +94,18 @@ jobs:
 
   publish:
     name: publish to PyPI
-    needs: [check_tag, build_wheels, build_sdist]
+    needs: [ci, check_tag, build_wheels, build_sdist]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write  # trusted publishing, no API token needed
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdist
           path: dist
@@ -102,7 +113,7 @@ jobs:
 
   github_release:
     name: upload to the GitHub release
-    needs: [check_tag, build_wheels, build_sdist]
+    needs: [ci, check_tag, build_wheels, build_sdist]
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create the release and attach files to it
@@ -110,12 +121,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdist
           path: dist

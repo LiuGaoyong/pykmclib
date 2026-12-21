@@ -33,6 +33,7 @@ SCRIPTS = {
         ["--steps", "1000", "--cells", "4", "--p-co", "2", "7"],
         ["scan.data"],
     ),
+    "co_induced_clustering": (["--size", "8"], ["clusters.data", "final.txt"]),
 }
 
 # Example -> overrides that shrink the model of its Hydra configuration.
@@ -44,6 +45,7 @@ CONFIGURATIONS = {
         "model.configuration.cells_across=4",
         "model.configuration.cells_along=4",
     ],
+    "co_induced_clustering": ["model.configuration.size=8"],
 }
 
 
@@ -62,6 +64,7 @@ def load(name):
     spec = importlib.util.spec_from_file_location(
         name, EXAMPLES / name / f"{name}.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -134,7 +137,11 @@ def test_yaml_only_configuration_runs_from_anywhere(tmp_path):
         cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "run" / "analysis_0_Composition.txt").read_text().strip()
+    assert (
+        (tmp_path / "run" / "analysis_0_TimeAveragedComposition.txt")
+        .read_text(encoding="utf-8")
+        .strip()
+    )
 
 
 def test_ruo2_rate_constants():
@@ -174,3 +181,133 @@ def test_ruo2_rate_constants():
     assert rates["CO adsorption cus"] == pytest.approx(
         7.0 * other["CO adsorption cus"]
     )
+
+
+def test_diffusion_3d_has_no_boundary_vacancy_trap():
+    """Active layer x=1 must remain equilibrated rather than trapping vacancies."""
+    import numpy as np
+
+    from pykmclib import KMCControlParameters, KMCLatticeModel
+
+    model_mod = load("diffusion_3d")
+    size = 6
+    cfg = model_mod.build_configuration(size=size, vacancy_fraction=0.4, seed=7)
+    kmc = KMCLatticeModel(cfg, model_mod.build_interactions())
+    kmc.run(
+        KMCControlParameters(
+            number_of_steps=30_000, dump_interval=30_000, seed=7
+        ),
+        quiet=True,
+    )
+    oxygen = np.array(cfg.types()).reshape(size + 1, size, size, 2)[..., 0]
+    assert np.all(oxygen[0] == "W")
+    layer_vacancies = np.mean(oxygen[1:] == "V", axis=(1, 2))
+    assert np.all(layer_vacancies < 0.70)
+    assert np.all(layer_vacancies > 0.15)
+
+
+def test_ising_time_weighted_equilibrium():
+    """Residence-time-weighted Ising order matches Yang/Onsager equilibrium."""
+    from pykmclib import KMCControlParameters, KMCLatticeModel
+
+    model_mod = load("ising")
+    cfg = model_mod.build_configuration(size=10, seed=2)
+    inter = model_mod.build_interactions()
+    inter.setRateCalculator(model_mod.IsingRateCalculator, kbt_over_j=1.0)
+    order = model_mod.SpinOrder(sampling_interval=10, snapshot_interval=5000)
+    KMCLatticeModel(cfg, inter).run(
+        KMCControlParameters(
+            number_of_steps=150_000,
+            dump_interval=150_000,
+            analysis_interval=1,
+            seed=2,
+        ),
+        analysis=[order],
+        quiet=True,
+    )
+    mean_m, mean_aligned = order.mean_order(tail_fraction=0.5)
+    assert mean_m == pytest.approx(model_mod.exact_magnetisation(1.0), abs=0.04)
+    assert mean_aligned == pytest.approx(
+        model_mod.exact_aligned_fraction(1.0), abs=0.03
+    )
+
+
+def test_clustering_hop_rates_satisfy_detailed_balance():
+    """Every hop transition of the clustering example satisfies exact detailed balance."""
+    import math
+
+    import numpy as np
+
+    from pykmclib import KMCConfiguration, KMCControlParameters, KMCLatticeModel
+
+    model = load("co_induced_clustering")
+    n = 10
+    grid = np.random.default_rng(3).choice(
+        ["E", "Cu", "CuCO"], size=(n, n), p=[0.5, 0.2, 0.3]
+    )
+    table = [row for row in model.process_table() if row[0] != "ejection"]
+    rates = {}
+
+    class Recording(model.rate_calculator(ejection=False)):
+        def rate(self, coords, before, after, constant, number, where):
+            value = super().rate(coords, before, after, constant, number, where)
+            if self.kinds[number] == "hop":
+                key = (
+                    round(where[0]) % n,
+                    round(where[1]) % n,
+                    number,
+                )
+                rates[key] = value
+            return value
+
+    def energy(grid):
+        total = 0.0
+        for i in range(n):
+            for j in range(n):
+                if grid[i, j] == "E":
+                    continue
+                if grid[i, j] == "CuCO":
+                    total += model.CO_ON_ADATOM
+                # Each pair once: one of each pair of opposite directions.
+                for di, dj in ((1, 0), (0, 1), (1, -1)):
+                    other = grid[(i + di) % n, (j + dj) % n]
+                    if other != "E":
+                        total += model.PAIR[grid[i, j], other]
+        return total
+
+    def site_rates(grid):
+        lattice = model.build_configuration(size=n).lattice()
+        configuration = KMCConfiguration(
+            lattice=lattice,
+            types=grid.ravel().tolist(),
+            possible_types=list(model.SPECIES),
+        )
+        interactions = model.build_interactions(ejection=False)
+        interactions.setRateCalculator(rate_calculator=Recording)
+        rates.clear()
+        KMCLatticeModel(configuration, interactions).run(
+            KMCControlParameters(number_of_steps=0, dump_interval=1),
+            quiet=True,
+        )
+        return dict(rates)
+
+    kt = model.BOLTZMANN_EV * model.ClusteringRateCalculator.temperature
+    checked = 0
+    for (i, j, number), k_fwd in list(site_rates(grid).items())[:40]:
+        (di, dj), species = table[number][1][1], table[number][2][0]
+        i2, j2 = (i + int(di)) % n, (j + int(dj)) % n
+        assert grid[i, j] == species and grid[i2, j2] == "E"
+        moved = grid.copy()
+        moved[i2, j2], moved[i, j] = species, "E"
+        back = next(
+            k
+            for k, row in enumerate(table)
+            if row[0] == "hop"
+            and row[2][0] == species
+            and row[1][1] == (-di, -dj)
+        )
+        k_bwd = site_rates(moved)[i2, j2, back]
+        expected_ratio = math.exp(-(energy(moved) - energy(grid)) / kt)
+        assert k_fwd / k_bwd == pytest.approx(expected_ratio, rel=1e-9)
+        checked += 1
+    assert checked >= 25

@@ -28,8 +28,6 @@ Run it with::
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import math
 import sys
 from pathlib import Path
@@ -290,8 +288,10 @@ class TurnoverFrequency(KMCAnalysisPlugin):
     :param skip_steps: leave out this many steps at the start of the run.
     """
 
-    def __init__(self, skip_steps=0):
+    def __init__(self, skip_steps=0, block_steps=25_000):
+        super().__init__()
         self.skip_steps = int(skip_steps)
+        self.block_steps = max(1, int(block_steps))
         self.kind = {
             number: name
             for name, numbers in REACTIONS.items()
@@ -300,21 +300,37 @@ class TurnoverFrequency(KMCAnalysisPlugin):
         self.counts = dict.fromkeys(REACTIONS, 0)
         self.start_time = self.end_time = 0.0
         self.sites = 1
+        self._block_start_time = 0.0
+        self._block_step_count = 0
+        self._block_events = 0
+        self.block_tofs = []
 
     def setup(self, step, time, configuration):
-        self.start_time = self.end_time = time
+        self.start_time = self.end_time = self._block_start_time = time
         self.sites = len(configuration.sites())
+        self._block_step_count = 0
+        self._block_events = 0
+        self.block_tofs = []
 
     def registerStep(self, step, time, configuration):
         if step <= self.skip_steps:
-            self.start_time = self.end_time = time
+            self.start_time = self.end_time = self._block_start_time = time
             return
         # The configuration remembers which process was executed in the latest
         # step.
         kind = self.kind.get(configuration.latestEventProcess())
         if kind is not None:
             self.counts[kind] += 1
+            self._block_events += 1
         self.end_time = time
+        self._block_step_count += 1
+        if self._block_step_count >= self.block_steps:
+            dt = time - self._block_start_time
+            if dt > 0.0:
+                self.block_tofs.append(self._block_events / (self.sites * dt))
+            self._block_start_time = time
+            self._block_step_count = 0
+            self._block_events = 0
 
     def tof(self):
         """CO2 molecules per site and second."""
@@ -322,6 +338,14 @@ class TurnoverFrequency(KMCAnalysisPlugin):
         if elapsed <= 0.0:
             return 0.0
         return sum(self.counts.values()) / (self.sites * elapsed)
+
+    def tof_error(self):
+        """Block-averaged standard error of the TOF (falls back to Poisson)."""
+        if len(self.block_tofs) >= 2:
+            values = np.asarray(self.block_tofs, dtype=float)
+            return float(values.std(ddof=1) / math.sqrt(len(values)))
+        events = sum(self.counts.values())
+        return self.tof() / math.sqrt(events) if events else 0.0
 
     def shares(self):
         """The fraction of the CO2 formed by each kind of reaction."""
@@ -422,14 +446,16 @@ def simulate(
         )
         # Silence the progress messages of the library: this run is one of a
         # series.
-        with contextlib.redirect_stdout(io.StringIO()):
-            model.run(control_parameters=control_parameters, analysis=analysis)
+        model.run(
+            control_parameters=control_parameters, analysis=analysis, quiet=True
+        )
 
     # First let the surface adapt to the gas, then measure. The second run
     # continues from the configuration and the time at which the first one
     # stopped.
     run(analysis=None, seed=seed)
-    turnover, occupation = TurnoverFrequency(), SiteOccupation()
+    turnover = TurnoverFrequency(block_steps=max(1, steps // 10))
+    occupation = SiteOccupation()
     run(analysis=[turnover, occupation], seed=seed + 1)
     return turnover, occupation
 
@@ -569,11 +595,12 @@ def main(argv=None):
             cus=args.cus,
             seed=args.seed + 2 * index,
         )
-        events = sum(turnover.counts.values())
-        # The reaction events are independent: their number scatters by its
-        # square root.
+        # Reaction events are correlated through coverage fluctuations, so we
+        # estimate the TOF uncertainty from block averages (with the Poisson
+        # counting bound TOF / sqrt(N) as fallback when fewer than two blocks
+        # are collected).
         tof = turnover.tof()
-        tof_error = tof / math.sqrt(events) if events else 0.0
+        tof_error = turnover.tof_error()
         fractions, shares = occupation.occupation(), turnover.shares()
         results.append(
             {

@@ -2,9 +2,11 @@
 """Run the upstream KMCLib test suites against the installed pykmclib.
 
 The upstream tests live in the vendored subtree and import ``KMCLib``; this
-runner aliases every ``pykmclib`` module to the matching ``KMCLib`` name, so the
-tests exercise pykmclib unchanged.  Nothing is downloaded - the subtree always
-holds the tests of the vendored commit.
+runner aliases ``KMCLib`` to ``pykmclib``, ``KMCLib.Backend`` to
+``pykmclib.Backend``, and every upstream front-end subpackage under
+``pykmclib._core`` to the matching ``KMCLib.<subpackage>`` name, so the tests
+exercise pykmclib unchanged.  Nothing is downloaded - the subtree always holds
+the tests of the vendored commit.
 
 Usage
 -----
@@ -16,6 +18,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import importlib.util
 import os
@@ -24,6 +27,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -60,19 +64,29 @@ if sys.platform == "win32":
 def alias_kmclib() -> None:
     """Make ``import KMCLib...`` resolve to pykmclib, without re-executing modules."""
     import pykmclib
+    import pykmclib._core
+    import pykmclib.Backend
 
-    for info in pkgutil.walk_packages(pykmclib.__path__, prefix="pykmclib."):
-        try:
-            importlib.import_module(info.name)
-        except Exception as exc:  # pragma: no cover - optional (ATK) modules
-            print(
-                f"warning: could not import {info.name}: {exc}", file=sys.stderr
-            )
+    for package, prefix in (
+        (pykmclib._core, "pykmclib._core."),
+        (pykmclib.Backend, "pykmclib.Backend."),
+    ):
+        for info in pkgutil.walk_packages(package.__path__, prefix=prefix):
+            try:
+                importlib.import_module(info.name)
+            except Exception as exc:  # noqa: BLE001  # pragma: no cover - optional (ATK) modules
+                print(
+                    f"warning: could not import {info.name}: {exc}",
+                    file=sys.stderr,
+                )
 
     sys.modules["KMCLib"] = pykmclib
+    sys.modules["KMCLib.Backend"] = pykmclib.Backend
     for name, module in list(sys.modules.items()):
-        if name.startswith("pykmclib."):
-            sys.modules["KMCLib" + name[len("pykmclib") :]] = module
+        if name.startswith("pykmclib._core."):
+            sys.modules["KMCLib." + name[len("pykmclib._core.") :]] = module
+        elif name.startswith("pykmclib.Backend."):
+            sys.modules["KMCLib." + name[len("pykmclib.") :]] = module
 
 
 def load_file(path: Path, name: str) -> unittest.TestSuite:
@@ -85,7 +99,7 @@ def load_file(path: Path, name: str) -> unittest.TestSuite:
     return unittest.defaultTestLoader.loadTestsFromModule(module)
 
 
-def iter_cases(suite: unittest.TestSuite):
+def iter_cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
     for test in suite:
         if isinstance(test, unittest.TestSuite):
             yield from iter_cases(test)
@@ -101,15 +115,15 @@ def test_id(test: unittest.TestCase) -> str:
 class Recorder(unittest.TextTestResult):
     """Collect ids of failures and errors."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.failed_ids: list[str] = []
 
-    def addFailure(self, test, err):
+    def addFailure(self, test, err) -> None:
         super().addFailure(test, err)
         self.failed_ids.append(test_id(test))
 
-    def addError(self, test, err):
+    def addError(self, test, err) -> None:
         super().addError(test, err)
         self.failed_ids.append(test_id(test))
 
@@ -130,18 +144,25 @@ def run_suite(
             continue
         selected.addTest(test)
 
-    if workdir is None:
-        workdir = Path(tempfile.mkdtemp(prefix="pykmclib-upstream-"))
-    previous = os.getcwd()
-    os.chdir(workdir)
-    try:
-        print(f"\n=== {title} ===", flush=True)
-        result = unittest.TextTestRunner(
-            verbosity=1, stream=sys.stdout, resultclass=Recorder
-        ).run(selected)
-    finally:
-        os.chdir(previous)
+    with contextlib.ExitStack() as stack:
+        if workdir is None:
+            workdir = Path(
+                stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix="pykmclib-upstream-")
+                )
+            )
+        previous = os.getcwd()
+        os.chdir(workdir)
+        try:
+            print(f"\n=== {title} ===", flush=True)
+            runner = unittest.TextTestRunner(
+                verbosity=1, stream=sys.stdout, resultclass=Recorder
+            )
+            result = runner.run(selected)
+        finally:
+            os.chdir(previous)
 
+    assert isinstance(result, Recorder)
     for identifier in known:
         print(f"known failure: {identifier} ({XFAIL[identifier]})")
     if result.skipped:
@@ -228,11 +249,14 @@ def main(argv: list[str] | None = None) -> int:
             # Upstream runs each functional test from its own directory because
             # some of them load config.py by relative path; copy the directory to
             # scratch space so the vendored tree stays pristine.
-            scratch = Path(tempfile.mkdtemp(prefix="pykmclib-functest-"))
-            shutil.copytree(directory, scratch, dirs_exist_ok=True)
-            failures.extend(
-                run_suite(suite, name, args.strict, workdir=scratch)
-            )
+            with tempfile.TemporaryDirectory(
+                prefix="pykmclib-functest-"
+            ) as tmpdir:
+                scratch = Path(tmpdir)
+                shutil.copytree(directory, scratch, dirs_exist_ok=True)
+                failures.extend(
+                    run_suite(suite, name, args.strict, workdir=scratch)
+                )
     else:
         for suite in collect_units(args.filter):
             failures.extend(

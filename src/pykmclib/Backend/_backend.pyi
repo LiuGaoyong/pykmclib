@@ -1,5 +1,5 @@
 """
-C++ backend of pykmclib (a repackaging of KMCLib, GPL-3.0-or-later).
+C++ backend of pykmclib (a repackaging of KMCLib, GPL-3.0-only).
 Low level module: the Python facing API lives in pykmclib.Backend.
 """
 from __future__ import annotations
@@ -44,6 +44,8 @@ class Coordinate:
         ...
     @typing.overload
     def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex, y: typing.SupportsFloat | typing.SupportsIndex, z: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    def __len__(self) -> int:
         ...
     def __lt__(self, arg0: Coordinate) -> bool:
         ...

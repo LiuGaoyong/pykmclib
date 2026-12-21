@@ -6,6 +6,7 @@ periodic square lattice carries a spin, up ("U") or down ("D").  The only
 elementary processes are the two spin flips; what makes the model interesting
 is that the rate of a flip depends on the four neighbouring spins:
 
+    H = -(J / 2) * sum_{<i,j>} s_i s_j
     rate = min(1, exp(-dE / kT))
     dE = J * (aligned neighbours - opposite neighbours)
 
@@ -14,10 +15,10 @@ derived from ``KMCRateCalculatorPlugin`` whose ``rate`` method is called by the
 C++ backend whenever it needs the rate of a process at a site.
 
 Starting from random spins below the critical temperature (kT/J = 1, while
-kT_c/J = 1.13), the spins order: domains of aligned spins grow until one of
-them fills the lattice.  The magnetisation and the fraction of aligned
-neighbour pairs then fluctuate around the exact values known for the
-two-dimensional Ising model.
+kT_c/J = 1 / ln(1 + sqrt(2)) = 1.1346), the spins order: domains of aligned
+spins grow until one of them fills the lattice.  The residence-time-weighted
+magnetisation and fraction of aligned neighbour pairs then match the exact
+Onsager-Yang values for the two-dimensional Ising model.
 
 Run it with::
 
@@ -142,30 +143,32 @@ class IsingRateCalculator(KMCRateCalculatorPlugin):
 
 
 def rate_calculator(kbt_over_j):
-    """An ``IsingRateCalculator`` class for the given temperature.
-
-    The interactions take a class, not an instance, hence this function.
-    """
-    return type(
-        "IsingRateCalculator",
-        (IsingRateCalculator,),
-        {"kbt_over_j": float(kbt_over_j)},
-    )
+    """An ``IsingRateCalculator`` class for the given temperature."""
+    return IsingRateCalculator.configured(kbt_over_j=float(kbt_over_j))
 
 
 class SpinOrder(KMCAnalysisPlugin):
-    """Record the magnetisation and the fraction of aligned neighbour pairs.
+    """Record snapshots and residence-time-weighted Ising order parameters.
 
-    A custom analysis: ``setup`` is called before the first step,
-    ``registerStep`` every ``analysis_interval`` steps and ``finalize`` after
-    the last one.
+    With ``analysis_interval=1`` each sampled state is weighted by its exact
+    single-step residence time ``dt`` (the time until the very next KMC step),
+    avoiding the step-averaging bias of states with unequal escape rates.
     """
 
-    def __init__(self):
+    def __init__(self, sampling_interval=100, snapshot_interval=5000):
+        super().__init__()
+        self.sampling_interval = max(1, int(sampling_interval))
+        self.snapshot_interval = max(1, int(snapshot_interval))
         self.times = []
         self.magnetisation = []
         self.aligned_fraction = []
         self.snapshots = []
+        # Residence-time-weighted samples: (time, dt, |M|, aligned_fraction)
+        self.sample_times = []
+        self.sample_weights = []
+        self.sample_abs_m = []
+        self.sample_aligned = []
+        self._pending = None
 
     @staticmethod
     def spins(configuration):
@@ -174,18 +177,69 @@ class SpinOrder(KMCAnalysisPlugin):
         up = np.array(configuration.types()) == "U"
         return np.where(up, 1, -1).reshape(size_a, size_b)
 
+    @staticmethod
+    def _measure(spins):
+        aligned = 0.5 * (
+            np.mean(spins == np.roll(spins, 1, axis=0))
+            + np.mean(spins == np.roll(spins, 1, axis=1))
+        )
+        return float(spins.mean()), float(aligned)
+
     def setup(self, step, time, configuration):
-        self.registerStep(step, time, configuration)
+        spins = self.spins(configuration)
+        mag, aligned = self._measure(spins)
+        self.times.append(time)
+        self.magnetisation.append(mag)
+        self.aligned_fraction.append(aligned)
+        self.snapshots.append(spins)
+        self._pending = (time, abs(mag), aligned)
 
     def registerStep(self, step, time, configuration):
+        if self._pending is not None:
+            t_prev, abs_m, aligned = self._pending
+            dt = time - t_prev
+            if dt > 0.0:
+                self.sample_times.append(t_prev)
+                self.sample_weights.append(dt)
+                self.sample_abs_m.append(abs_m)
+                self.sample_aligned.append(aligned)
+            self._pending = None
+
+        need_sample = step % self.sampling_interval == 0
+        need_snapshot = step % self.snapshot_interval == 0
+        if not (need_sample or need_snapshot):
+            return
+
         spins = self.spins(configuration)
-        aligned = np.mean(spins == np.roll(spins, 1, axis=0)) + np.mean(
-            spins == np.roll(spins, 1, axis=1)
+        mag, aligned = self._measure(spins)
+        if need_sample:
+            self._pending = (time, abs(mag), aligned)
+        if need_snapshot:
+            self.times.append(time)
+            self.magnetisation.append(mag)
+            self.aligned_fraction.append(aligned)
+            self.snapshots.append(spins)
+
+    def mean_order(self, tail_fraction=0.25):
+        """Residence-time-weighted mean ``(|M|, aligned)`` over the final tail."""
+        if self.sample_weights:
+            n = len(self.sample_weights)
+            start = max(0, n - max(1, round(n * tail_fraction)))
+            weights = np.asarray(self.sample_weights[start:], dtype=float)
+            total = weights.sum()
+            if total > 0.0:
+                m_avg = float(
+                    np.dot(weights, self.sample_abs_m[start:]) / total
+                )
+                a_avg = float(
+                    np.dot(weights, self.sample_aligned[start:]) / total
+                )
+                return m_avg, a_avg
+        late = slice(-max(1, len(self.times) // 4), None)
+        return (
+            float(np.mean(np.abs(self.magnetisation[late]))),
+            float(np.mean(self.aligned_fraction[late])),
         )
-        self.times.append(time)
-        self.magnetisation.append(spins.mean())
-        self.aligned_fraction.append(aligned / 2.0)
-        self.snapshots.append(spins)
 
     def printResults(self, stream=sys.stdout):
         stream.write(f"{'time':>15s} {'magnetisation':>15s} {'aligned':>15s}\n")
@@ -314,10 +368,8 @@ def main(argv=None):
     configuration = build_configuration(size=args.size, seed=args.seed)
     interactions = build_interactions()
     if args.calculator == "python":
-        # A class, not an instance: the interactions create the calculator when
-        # the model is set up.
         interactions.setRateCalculator(
-            rate_calculator=rate_calculator(args.temperature)
+            IsingRateCalculator, kbt_over_j=args.temperature
         )
     else:
         # A string selects one of the calculators compiled into the backend.
@@ -326,27 +378,30 @@ def main(argv=None):
         configuration=configuration, interactions=interactions
     )
 
-    order = SpinOrder()
+    snapshot_interval = max(1, args.steps // 200)
+    sampling_interval = max(1, min(100, snapshot_interval))
+    order = SpinOrder(
+        sampling_interval=sampling_interval,
+        snapshot_interval=snapshot_interval,
+    )
     control_parameters = KMCControlParameters(
         number_of_steps=args.steps,
         dump_interval=max(1, args.steps // 10),
-        analysis_interval=max(1, args.steps // 200),
+        analysis_interval=1,
         seed=args.seed,
     )
     started = time.perf_counter()
     model.run(control_parameters=control_parameters, analysis=[order])
     elapsed = time.perf_counter() - started
 
-    with open(args.output_dir / "order.data", "w") as stream:
+    with (args.output_dir / "order.data").open("w", encoding="utf-8") as stream:
         order.printResults(stream)
     np.savetxt(
         args.output_dir / "spins_final.txt", order.snapshots[-1], fmt="%2d"
     )
 
-    # Average over the last quarter of the records, when the lattice had time
-    # to order.
-    late = slice(-max(1, len(order.times) // 4), None)
-    magnetisation = np.abs(order.magnetisation)
+    # Residence-time-weighted equilibrium averages over the final quarter.
+    late_m, late_aligned = order.mean_order(tail_fraction=0.25)
     exact = (
         exact_magnetisation(args.temperature),
         exact_aligned_fraction(args.temperature),
@@ -359,16 +414,16 @@ def main(argv=None):
         f" took {elapsed:.1f} s"
     )
     print(
-        "                              start   late in the run"
+        "                              start   late (time-avg)"
         "   exact, in equilibrium"
     )
     print(
-        f"  |magnetisation|          {magnetisation[0]:8.3f}"
-        f" {magnetisation[late].mean():13.3f} {exact[0]:17.3f}"
+        f"  |magnetisation|          {abs(order.magnetisation[0]):8.3f}"
+        f" {late_m:15.3f} {exact[0]:17.3f}"
     )
     print(
         f"  aligned neighbour pairs  {order.aligned_fraction[0]:8.3f}"
-        f" {np.mean(order.aligned_fraction[late]):13.3f} {exact[1]:17.3f}"
+        f" {late_aligned:15.3f} {exact[1]:17.3f}"
     )
 
     if args.plot:

@@ -44,6 +44,7 @@ model:
 control:
   number_of_steps: 20000
   dump_interval: 5000
+  analysis_interval: 1
 
 trajectory:
   filename: traj.xyz
@@ -53,5 +54,5 @@ analysis:
   - _target_: pykmclib.OnTheFlyMSD
     history_steps: 200
     n_bins: 100
-    t_max: 2500.0
+    t_max: 50.0
     track_type: B

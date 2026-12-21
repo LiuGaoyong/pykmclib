@@ -1,79 +1,92 @@
 # Ising spin model with a custom rate calculator
 
-The second example of the KMCLib manual, after the model for which the rejection-free
-("n-fold way") kinetic Monte Carlo algorithm was invented.
+The second example of the KMCLib manual, after the 2D Ising model that
+introduced the rejection-free ("n-fold way") kinetic Monte Carlo algorithm.
 
-Every site of a periodic square lattice carries a spin, up ("U") or down ("D"). The only
-elementary processes are the two spin flips, but their rate depends on the four neighbouring
-spins:
+Every site of a periodic square lattice carries a spin, up (`"U"`, `s = +1`)
+or down (`"D"`, `s = -1`), with nearest-neighbour ferromagnetic Hamiltonian
 
+```text
+H = −(J / 2) ∑_{⟨i,j⟩} s_i s_j
 ```
-rate = min(1, exp(-ΔE / kT)),    ΔE = J · (aligned neighbours − opposite neighbours)
+
+Under this coupling convention (`J' = J / 2`), the Onsager critical
+temperature is `k_B T_c / J = 1 / ln(1 + √2) ≈ 1.1346`. Flipping a spin
+changes the energy by `ΔE = J · (aligned neighbours − opposite neighbours)`,
+and the Metropolis flip rate is
+
+```text
+rate = min(1, exp(−ΔE / k_B T))
 ```
 
-The run starts from random spins at `kT/J = 1`, below the critical temperature
-(`kT_c/J = 1.13`), so the spins order.
+Starting from random spins at `k_B T / J = 1.0 < k_B T_c / J`, domains of
+aligned spins coarsen until one phase fills the lattice.
 
 ## What it shows
 
-- a *rate calculator*: a class derived from `KMCRateCalculatorPlugin` whose `rate` method the
-  C++ backend calls to get the rate of a process in a given environment, with `cutoff` and
-  `cacheRates`;
-- selecting a calculator built into the backend by its name (`"IsingTestCalculator"`);
-- a custom analysis derived from `KMCAnalysisPlugin` that reads `configuration.types()`.
+- a custom *rate calculator* derived from `KMCRateCalculatorPlugin` with
+  `cutoff()`, `cacheRates()`, and parameterized binding via
+  `interactions.setRateCalculator(IsingRateCalculator, kbt_over_j=...)`;
+- selecting a built-in C++ calculator by name (`"IsingTestCalculator"`);
+- a custom `KMCAnalysisPlugin` (`SpinOrder`) that computes unbiased
+  **residence-time-weighted** equilibrium averages (`analysis_interval=1`).
 
 ## Run
 
 ```bash
-python ising.py                    # Python rate calculator, about 10 s
+python ising.py                    # Python rate calculator, about 12 s
 python ising.py --calculator cpp   # the same model with the built-in C++ calculator
 python ising.py --plot             # also writes output/ising.png (needs matplotlib)
 python ising.py --size 100         # the lattice of the KMCLib manual
 python ising.py --help
 ```
 
-The results go to `output/`: `order.data` (time, magnetisation, fraction of aligned neighbour
-pairs) and `spins_final.txt` (the final spins as +1 / −1).
+The results go to `output/`: `order.data` (snapshot time series) and
+`spins_final.txt` (final spins as `+1` / `-1`).
 
 ## Expected result
 
-Domains of aligned spins grow until one of them fills the 40 × 40 lattice. From then on the
-magnetisation and the fraction of aligned neighbour pairs fluctuate around the exact values
-of the two-dimensional Ising model (Yang 1952, Onsager 1944):
+40 × 40 lattice, 10⁶ steps at `k_B T / J = 1.0`, default seed `2014`. Once a
+single domain fills the lattice, the residence-time-weighted magnetisation and
+fraction of aligned neighbour pairs match the exact infinite-lattice values of
+Yang (1952) and Onsager (1944):
 
-|                         | start | late in the run | exact, in equilibrium |
-| ----------------------- | ----- | --------------- | --------------------- |
-| \|magnetisation\|       | 0.000 | 0.912           | 0.911                 |
-| aligned neighbour pairs | 0.512 | 0.937           | 0.936                 |
-
-"Late in the run" is the average over the last quarter of the records. Five different seeds
-gave 0.904 to 0.912 and 0.933 to 0.937.
+| | start | late (time-weighted) | exact, in equilibrium |
+| --- | --- | --- | --- |
+| `|magnetisation|` | 0.000 | **0.915** | 0.911 |
+| aligned neighbour pairs | 0.512 | **0.938** | 0.936 |
 
 ![Snapshots of the spins and the two order parameters against time](ising.png)
 
-On the 100 × 100 lattice of the manual, 10⁶ steps are not enough to finish the coarsening:
-with the default seed two large domains are left, the fraction of aligned pairs has reached
-0.91 while the magnetisation is still 0.07.
+### Residence-time weighting vs step averaging
+
+In rejection-free kMC, states with more minority spins have a much larger total
+escape rate and therefore shorter residence times `dt`. Averaging equally over
+kMC steps over-samples excited states and biases `|M|` low (for example, by
+~0.05 on a 10 × 10 lattice). `SpinOrder` avoids this bias by running with
+`analysis_interval=1` and weighting every sampled state by its exact
+single-step residence time `dt` until the very next jump.
 
 ### Python or C++ calculator
 
-Both calculators produce the same trajectory for the same seed. Because the Python calculator
-lets the backend cache its rates (`cacheRates` returns `True`), Python is only called once per
-distinct environment and the two are equally fast: about 35 000 steps per second on the
-100 × 100 lattice on the machine used to write this, against 19 000 for the Python calculator
-without caching.
+Both calculators produce the identical trajectory for the same seed at
+`k_B T / J = 1.0`. Because `IsingRateCalculator.cacheRates()` returns `True`,
+Python is called only once per distinct local spin environment and both run at
+nearly the same speed.
 
 ## Command line
 
 ```bash
 cd examples/ising
-python -m pykmclib.cli --config-dir conf model=ising
-python -m pykmclib.cli --config-dir conf model=ising model.rate_calculator=IsingTestCalculator
+pykmclib --config-dir conf model=ising
+pykmclib -m --config-dir conf model=ising model.rate_calculator.kbt_over_j=0.9,1.0,1.1,1.3
+pykmclib --config-dir conf model=ising model.rate_calculator=IsingTestCalculator
 ```
 
-[`conf/model/ising.yaml`](conf/model/ising.yaml) refers to the functions and classes of
-`ising.py`. `python -m` puts the working directory on the module search path, which is why the
-command is run from this directory; with the `pykmclib` script use `PYTHONPATH=. pykmclib ...`.
+[`conf/model/ising.yaml`](conf/model/ising.yaml) declares the Python calculator
+using `_class_: ising.IsingRateCalculator`, so `kbt_over_j` can be overridden
+or swept directly from the command line. Results are written to
+`analysis_0_SpinOrder.txt`.
 
 ## References
 

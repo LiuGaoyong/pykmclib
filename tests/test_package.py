@@ -52,9 +52,29 @@ def test_public_api_is_exported():
         "OnTheFlyMSD",
         "KMCRateCalculatorPlugin",
         "MPICommons",
+        "Error",
+        "TimeAveragedComposition",
+        "EventCounter",
+        "TimeLimitBreaker",
+        "configure_rate_calculator",
+        "simulation_time",
+        "suppress_output",
     ):
         assert name in pykmclib.__all__
         assert getattr(pykmclib, name) is not None
+
+
+def test_license_metadata_is_gpl_3_0_only():
+    from importlib.metadata import metadata
+
+    from pykmclib.Backend import _backend
+
+    meta = metadata("pykmclib")
+    license_expr = meta.get("License-Expression") or meta.get("License") or ""
+    assert "GPL-3.0-only" in license_expr
+    assert "GPL-3.0-or-later" not in license_expr
+    assert "GPL-3.0-only" in (_backend.__doc__ or "")
+    assert "GPL-3.0-or-later" not in (_backend.__doc__ or "")
 
 
 @pytest.mark.parametrize("rng_name", ["MT", "MINSTD", "RANLUX24", "RANLUX48"])

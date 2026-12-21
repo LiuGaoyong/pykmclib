@@ -49,10 +49,11 @@ model:
 control:
   number_of_steps: 100000
   dump_interval: 10000
+  analysis_interval: 1
   seed: 2014
 
-# The number of particles of each type, averaged over blocks of 5 time units;
-# written to analysis_0_Composition.txt.
+# Residence-time-weighted counts of each species averaged over blocks of 5 time
+# units; written to analysis_0_TimeAveragedComposition.txt.
 analysis:
-  - _target_: pykmclib.Composition
+  - _target_: pykmclib.TimeAveragedComposition
     time_interval: 5.0

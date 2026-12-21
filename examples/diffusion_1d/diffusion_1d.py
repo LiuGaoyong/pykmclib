@@ -98,7 +98,7 @@ def fit_line(times, values, errors):
     if len(times) < 3:
         return None
 
-    expected_errors = errors / values * times
+    expected_errors = errors / values * (times + 1.0 / (2.0 * RATE_CONSTANT))
     slope, offset = np.polyfit(times, values, 1, w=1.0 / expected_errors)
     return float(slope), float(offset)
 
@@ -192,13 +192,13 @@ def main(argv=None):
     )
     model.run(
         control_parameters=control_parameters,
-        trajectory_filename=str(args.output_dir / "traj.xyz"),
+        trajectory_filename=args.output_dir / "traj.xyz",
         trajectory_type="xyz",
         analysis=[msd],
     )
 
     # Every built-in analysis can print its results as a table.
-    with open(args.output_dir / "msd.data", "w") as stream:
+    with (args.output_dir / "msd.data").open("w", encoding="utf-8") as stream:
         msd.printResults(stream)
 
     # Only the bins below the "safe cutoff" have seen the full history buffer.

@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""Regenerate the pykmclib Python front end from the vendored upstream tree.
+"""Regenerate ``src/pykmclib/_core`` from the vendored upstream tree.
 
 The upstream KMCLib Python layer lives in ``third_party/KMCLib/python/src/KMCLib``
 (a git subtree, so it is always present and always in sync with whatever commit
-is vendored).  pykmclib re-ships it under its own namespace, which only requires
-rewriting the absolute imports::
+is vendored).  pykmclib mirrors it under :mod:`pykmclib._core`, rewriting only
+the absolute imports::
 
-    from KMCLib.Backend import Backend   ->  from pykmclib.Backend import Backend
+    from KMCLib.Backend import Backend  ->  from pykmclib.Backend import Backend
+    from KMCLib.CoreComponents...       ->  from pykmclib._core.CoreComponents...
 
 Everything else is byte-identical to upstream, so a refresh is a mechanical,
-reviewable diff.  These files are maintained by hand and are never touched:
+reviewable diff.  Custom pykmclib features live outside ``_core/`` as subclasses
+in :mod:`pykmclib.core`.
 
-    __init__.py
-    Backend/Backend.py
-    Backend/Custom.py
-    cli.py
-    conf/__init__.py
+Upstream's top-level ``__init__.py`` (which imports ``NanoLanguage`` and prints
+a banner on import) and empty ``Backend/__init__.py`` (replaced by
+``src/pykmclib/Backend/``) are skipped; ``src/pykmclib/_core/__init__.py`` is
+maintained by hand as a package marker.
 
-Any other ``.py`` file in ``src/pykmclib`` that has no upstream counterpart
-(for example a module upstream deleted) is reported, and fails ``--check``.
+Any other ``.py`` file in ``src/pykmclib/_core`` that has no upstream
+counterpart (for example a module upstream deleted) is reported and fails
+``--check``.
 
 Usage
 -----
-    python scripts/gen_python_layer.py           # refresh src/pykmclib
+    python scripts/gen_python_layer.py           # refresh src/pykmclib/_core
     python scripts/gen_python_layer.py --check   # verify no drift (CI)
-    python scripts/gen_python_layer.py --force   # also overwrite hand-written files
 """
 
 from __future__ import annotations
@@ -38,39 +39,55 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 UPSTREAM_DIR = (
     REPO_ROOT / "third_party" / "KMCLib" / "python" / "src" / "KMCLib"
 )
-DEST_DIR = REPO_ROOT / "src" / "pykmclib"
+DEST_DIR = REPO_ROOT / "src" / "pykmclib" / "_core"
 
-# Hand-written modules that must survive a regeneration.
-OURS = {
+# Upstream files intentionally omitted from _core/.
+SKIP = {
     Path("__init__.py"),
-    Path("Backend/Backend.py"),
-    Path("Backend/Custom.py"),
-    Path("cli.py"),
-    Path("conf/__init__.py"),
+    Path("Backend/__init__.py"),
 }
 
+# Hand-written files allowed inside _core/.
+OURS = {
+    Path("__init__.py"),
+}
+
+BACKEND_IMPORT_RE = re.compile(
+    r"^(?P<indent>\s*)(?P<kw>from|import)\s+KMCLib\.Backend\b",
+    re.MULTILINE,
+)
 IMPORT_RE = re.compile(
-    r"^(?P<indent>\s*)(?P<kw>from|import)\s+KMCLib\b", re.MULTILINE
+    r"^(?P<indent>\s*)(?P<kw>from|import)\s+KMCLib\b",
+    re.MULTILINE,
 )
 
 
 def rewrite(text: str) -> str:
-    """Rewrite absolute ``KMCLib`` imports to ``pykmclib`` (imports only)."""
+    """Rewrite absolute ``KMCLib`` imports to ``pykmclib.Backend`` / ``pykmclib._core``."""
+    text = BACKEND_IMPORT_RE.sub(
+        lambda m: f"{m.group('indent')}{m.group('kw')} pykmclib.Backend",
+        text,
+    )
     return IMPORT_RE.sub(
-        lambda m: f"{m.group('indent')}{m.group('kw')} pykmclib", text
+        lambda m: f"{m.group('indent')}{m.group('kw')} pykmclib._core",
+        text,
     )
 
 
 def iter_upstream_files() -> list[Path]:
-    """All Python files of the upstream front end, relative to its root."""
+    """All Python files of the upstream front end mirrored into ``_core/``."""
     return sorted(
-        p.relative_to(UPSTREAM_DIR) for p in UPSTREAM_DIR.rglob("*.py")
+        rel
+        for p in UPSTREAM_DIR.rglob("*.py")
+        if (rel := p.relative_to(UPSTREAM_DIR)) not in SKIP
     )
 
 
 def iter_extra_files(upstream: list[Path]) -> list[Path]:
-    """Python files in the package that neither come from upstream nor are ours."""
+    """Python files in ``_core/`` that neither come from upstream nor are ours."""
     known = set(upstream) | OURS
+    if not DEST_DIR.is_dir():
+        return []
     return sorted(
         p.relative_to(DEST_DIR)
         for p in DEST_DIR.rglob("*.py")
@@ -85,11 +102,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--check", action="store_true", help="report drift instead of writing"
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="also overwrite the hand-written modules",
     )
     args = parser.parse_args(argv)
 
@@ -106,8 +118,6 @@ def main(argv: list[str] | None = None) -> int:
     stale: list[Path] = []
     written: list[Path] = []
     for relative in upstream:
-        if relative in OURS and not args.force:
-            continue
         source = UPSTREAM_DIR / relative
         target = DEST_DIR / relative
         content = rewrite(source.read_text(encoding="utf-8"))
@@ -117,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             stale.append(relative)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_text(content, encoding="utf-8", newline="\n")
         written.append(relative)
 
     if args.check:

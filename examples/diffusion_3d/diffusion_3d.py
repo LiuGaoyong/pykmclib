@@ -1,25 +1,29 @@
 """Three-dimensional diffusion of oxygen vacancies in a fluorite type oxide.
 
-The third example of the KMCLib manual.  The lattice has two sites per cell:
-an oxygen site, occupied by an oxygen ion ("O") or a vacancy ("V"), and a
-metal site, which is occupied by a metal ion ("M") or a dopant ("D") or is
-empty ("E").  Only the oxygen sub-lattice is mobile: a vacancy swaps place
+Adapted from the third example of the KMCLib manual.  The lattice has two sites
+per cell: an oxygen site, occupied by an oxygen ion ("O") or a vacancy ("V"),
+and a metal site, which is occupied by a metal ion ("M") or a dopant ("D") or
+is empty ("E").  Only the oxygen sub-lattice is mobile: a vacancy swaps place
 with an oxygen ion on one of its six neighbouring oxygen sites.
 
 Three choices make the mean square displacement (MSD) of the vacancies behave
 differently along each axis:
 
-* x: the lattice is not periodic, the vacancies are confined between two walls;
-* y: periodic and unbiased, ordinary diffusion;
-* z: periodic, but hops down are faster than hops up, so the vacancies drift.
+* x: the lattice is not periodic, so the vacancies are confined between two
+  reflecting walls (an inert wall layer "W" at x = 0 ensures every active
+  oxygen layer x = 1..size has a complete 8-fold metal coordination shell so no
+  vacancies are trapped at the x = 0 boundary);
+* y: periodic and unbiased, ordinary correlated tracer diffusion;
+* z: periodic, with hops down faster than hops up, so the vacancies drift.
 
 Run it with::
 
     python diffusion_3d.py            # about 30 s
     python diffusion_3d.py --plot     # also writes a figure (needs matplotlib)
 
-Reference:
+References:
   M. Leetmaa and N. V. Skorodumova, Comput. Phys. Commun. 185 (2014) 2340.
+  K. W. Kehr, R. Kutner and K. Binder, Phys. Rev. B 23 (1981) 4931.
 """
 
 from __future__ import annotations
@@ -44,40 +48,60 @@ from pykmclib import (
 LATTICE_CONSTANT = 2.782
 # The index of the oxygen site among the basis points of the cell.
 OXYGEN_SITE = 0
+# Simple-cubic lattice-gas tracer correlation factor at c = 0.4
+# (Kehr, Kutner & Binder, Phys. Rev. B 23, 4931 (1981)).
+SC_CORRELATION_FACTOR_C04 = 0.858
 
 
 def build_configuration(
     size=12, vacancy_fraction=0.4, dopant_fraction=0.4, seed=1
 ):
-    """A lattice of ``size``^3 cells with random vacancies and dopants.
+    """A fluorite slab with ``size``^3 active cells and random vacancies/dopants.
 
-    :param vacancy_fraction: the fraction of the oxygen sites that are vacant.
-    :param dopant_fraction: the fraction of the metal ions replaced by dopants.
+    :param size: number of active cells along each axis (must be even >= 2 so
+        the alternating metal sublattice matches across the periodic y/z faces).
+    :param vacancy_fraction: fraction of the active oxygen sites that are vacant.
+    :param dopant_fraction: fraction of the occupied metal ions replaced by dopants.
     """
+    if size < 2 or size % 2 != 0:
+        raise ValueError(
+            f"size must be an even integer >= 2 to keep the fluorite metal "
+            f"sublattice periodic along y and z (got {size})"
+        )
+
     unit_cell = KMCUnitCell(
         cell_vectors=LATTICE_CONSTANT * np.eye(3),
         # Positions within the cell, in units of the cell vectors: the oxygen
         # site and the metal site.
         basis_points=[[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
     )
+    # The metal basis point sits at (+0.5, +0.5, +0.5), at distance sqrt(3)/2
+    # (< 1.0) from its surrounding oxygen sites. Because a nearest-neighbour
+    # oxygen hop has match radius 1.0, an active oxygen site at x = 0 would miss
+    # its four x = -0.5 metal neighbours on a non-periodic x axis and match zero
+    # processes, acting as a one-way vacancy trap. Padding x = 0 with an inert
+    # wall layer ("W") gives every active layer x = 1..size a full, symmetric
+    # 8-fold metal shell and exact reflecting walls at both x = 1 and x = size.
     lattice = KMCLattice(
         unit_cell=unit_cell,
-        repetitions=(size, size, size),
+        repetitions=(size + 1, size, size),
         periodic=(False, True, True),
     )
 
-    # One row per cell, in the order of the lattice sites: the last cell index
-    # runs fastest.
-    cells = np.indices((size, size, size)).reshape(3, -1).T
+    cells = np.indices((size + 1, size, size)).reshape(3, -1).T
+    active = cells[:, 0] >= 1
+    active_indices = np.flatnonzero(active)
     rng = np.random.default_rng(seed)
 
-    oxygen = np.full(len(cells), "O")
-    n_vacancies = int(vacancy_fraction * len(cells))
-    oxygen[rng.choice(len(cells), size=n_vacancies, replace=False)] = "V"
+    oxygen = np.full(len(cells), "W", dtype=object)
+    oxygen[active_indices] = "O"
+    n_vacancies = int(vacancy_fraction * len(active_indices))
+    oxygen[rng.choice(active_indices, size=n_vacancies, replace=False)] = "V"
 
     # In this primitive cell of the oxygen sub-lattice only every second metal
-    # site exists.
-    metal = np.where(cells.sum(axis=1) % 2 == 0, "M", "E")
+    # site exists (checkerboard pattern across all layers, including x = 0 so
+    # x = 1 sees the proper metal sublattice on its -x side).
+    metal = np.where(cells.sum(axis=1) % 2 == 0, "M", "E").astype(object)
     occupied = np.flatnonzero(metal == "M")
     n_dopants = int(dopant_fraction * len(occupied))
     metal[rng.choice(occupied, size=n_dopants, replace=False)] = "D"
@@ -86,7 +110,9 @@ def build_configuration(
     # point.
     types = np.column_stack([oxygen, metal]).ravel().tolist()
     return KMCConfiguration(
-        lattice=lattice, types=types, possible_types=["E", "M", "D", "O", "V"]
+        lattice=lattice,
+        types=types,
+        possible_types=["E", "M", "D", "O", "V", "W"],
     )
 
 
@@ -165,7 +191,7 @@ def main(argv=None):
         "--size",
         type=int,
         default=12,
-        help="number of cells along each axis (default: %(default)s)",
+        help="number of active cells along each axis, even >= 2 (default: %(default)s)",
     )
     parser.add_argument(
         "--steps",
@@ -217,7 +243,7 @@ def main(argv=None):
     )
     model.run(control_parameters=control_parameters, analysis=[msd])
 
-    with open(args.output_dir / "msd.data", "w") as stream:
+    with (args.output_dir / "msd.data").open("w", encoding="utf-8") as stream:
         msd.printResults(stream)
 
     # Only the bins below the "safe cutoff" have seen the full history buffer.
@@ -248,10 +274,12 @@ def main(argv=None):
             f"    {expected}"
         )
 
-    # Simple estimates: a hop succeeds when the neighbouring oxygen site holds
-    # an ion, which is the case with the probability 1 - vacancy_fraction.
+    # Mean-field blocking factor (1 - c) gives the exact ASEP collective drift
+    # along z, while tracer self-diffusion along y is further reduced by the
+    # simple-cubic correlation factor f_SC(0.4) ~ 0.858 (Kehr et al. 1981).
     blocking = 1.0 - vacancy_fraction
-    slope_estimate = 2.0 * rate_constant * LATTICE_CONSTANT**2 * blocking
+    uncorrelated_slope = 2.0 * rate_constant * LATTICE_CONSTANT**2 * blocking
+    correlated_slope = uncorrelated_slope * SC_CORRELATION_FACTOR_C04
     drift_estimate = (
         (rate_constant_down - rate_constant_up) * LATTICE_CONSTANT * blocking
     )
@@ -262,11 +290,12 @@ def main(argv=None):
     )
     print(
         f"Slope along y:          {slope(times, msd_y):6.2f} A^2 per unit time"
-        f" (estimate: {slope_estimate:.2f})"
+        f" (correlated theory: {correlated_slope:.2f}; uncorrelated:"
+        f" {uncorrelated_slope:.2f})"
     )
     print(
         f"Drift velocity along z: {drift:6.3f} A per unit time"
-        f" (estimate: {drift_estimate:.3f})"
+        f" (exact ASEP: {drift_estimate:.3f})"
     )
 
     if args.plot:

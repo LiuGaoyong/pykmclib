@@ -1,26 +1,49 @@
 # Three-dimensional vacancy diffusion
 
-The third example of the KMCLib manual: oxygen vacancies moving through a fluorite structured
-oxide.
+Adapted from the third example of the KMCLib manual: oxygen vacancies moving
+through a fluorite-structured oxide slab.
 
-The lattice has two sites per cell. The oxygen site holds an oxygen ion ("O") or a vacancy
-("V"); the metal site holds a metal ion ("M") or a dopant ("D"), or is empty ("E"). Only the
-oxygen sub-lattice is mobile: a vacancy swaps place with an oxygen ion on one of its six
-neighbouring oxygen sites. 40 % of the oxygen sites are vacant.
+The unit cell has two basis sites: an oxygen site at `(0, 0, 0)` holding an
+oxygen ion (`"O"`) or a vacancy (`"V"`), and a metal site at `(0.5, 0.5, 0.5)`
+holding a metal ion (`"M"`), a dopant (`"D"`), or empty (`"E"`). Only the
+oxygen sublattice is mobile: a vacancy swaps with an oxygen ion on one of its
+six nearest oxygen neighbours (`a = 2.782 Å`). The metal/dopant sublattice is
+present as a static structural background (with fixed hop rates here; a custom
+rate calculator can be attached to make barriers depend on nearby dopants).
+40 % of the active oxygen sites are vacant (`c = 0.4`).
 
-Three choices make the mean square displacement (MSD) of the vacancies differ along each axis:
+Three choices make the vacancy mean square displacement (MSD) behave
+differently along each axis:
 
 | axis | set-up | behaviour |
 | ---- | ------ | --------- |
-| x | the lattice is not periodic | the vacancies are confined between two walls |
-| y | periodic, rate constant 1.0 both ways | ordinary diffusion |
-| z | periodic, rate constant 0.9 up and 1.1 down | diffusion with a drift |
+| `x` | non-periodic (`size` active layers between two reflecting walls) | confined diffusion (MSD saturates) |
+| `y` | periodic, rate `k = 1.0` both ways | ordinary correlated tracer diffusion |
+| `z` | periodic, rate `0.9` up and `1.1` down | diffusion plus collective drift |
+
+### Reflecting-wall boundary design (`x = 0`)
+
+Because the metal basis point sits at `(0.5, 0.5, 0.5)`—distance
+`√3 / 2 ≈ 0.866 < 1.0` from its surrounding oxygen sites—the radius-1.0 match
+shell of a nearest-neighbour oxygen hop includes 8 metal sites. On a raw
+non-periodic `x` slab without wall padding, oxygen sites at `x = 0` lack the
+four `x = -0.5` metal neighbours, so `KMCLib`'s `Matcher` finds **zero**
+matching processes at `x = 0` while `-x` hops from `x = 1` still inject
+vacancies into `x = 0`, creating a one-way boundary trap.
+
+`build_configuration` avoids this artifact cleanly by padding `x = 0` with one
+inert reflecting wall layer (`"W"`) on a `(size + 1, size, size)` grid and
+requiring an even `size >= 2` (so the alternating fluorite metal checkerboard
+matches seamlessly across the periodic `y` and `z` boundaries). Every active
+oxygen layer `x = 1..size` then has a complete, symmetric 8-fold metal shell
+and stays uniformly equilibrated at `c = 0.40`.
 
 ## What it shows
 
-- a unit cell with two basis points, and processes restricted to one of them (`basis_sites`);
-- a lattice that is periodic in two directions only;
-- `OnTheFlyMSD` for many particles, resolved by direction.
+- a unit cell with two basis points and processes restricted to one sublattice
+  (`basis_sites=[0]`);
+- a slab periodic in two directions only with properly padded reflecting walls;
+- `OnTheFlyMSD` for many particles, resolved by Cartesian direction.
 
 ## Run
 
@@ -34,49 +57,48 @@ The results go to `output/msd.data`.
 
 ## Expected result
 
-The slope of the MSD at short and at long time lags, in Å² per unit of time:
+12³ active cells (13 × 12 × 12 including the inert `x = 0` wall), 500 000 kMC
+steps, default seed `2014`. Slopes of the vacancy MSD at short and long time
+lags (up to safe cutoff `t ≈ 42.5`), in Å² per unit time:
 
-| direction | short lags | long lags | ratio |
-| --------- | ---------- | --------- | ----- |
-| x         | 5.26       | 1.22      | 0.23  |
-| y         | 9.31       | 9.38      | 1.01  |
-| z         | 10.97      | 18.25     | 1.66  |
+| direction | short lags | long lags | ratio | expected |
+| --------- | ---------- | --------- | ----- | -------- |
+| `x` | 5.00 | 1.66 | 0.33 | `< 1`, confined |
+| `y` | 8.09 | 7.75 | 0.96 | `= 1`, diffusion |
+| `z` | 9.82 | 16.23 | 1.65 | `> 1`, drift |
 
 ![MSD of the vacancies along x, y and z](diffusion_3d.png)
 
-Two numbers can be compared with simple estimates. A hop succeeds when the neighbouring oxygen
-site holds an ion, which is the case with the probability `1 − c`, where `c = 0.4` is the
-fraction of vacancies:
+Comparison against analytical theory at vacancy concentration `c = 0.4`:
 
-|                        | kMC   | estimate | formula of the estimate |
-| ---------------------- | ----- | -------- | ----------------------- |
-| slope along y (Å² per unit time) | 9.32  | 9.29  | `2 k a² (1 − c)` |
-| drift velocity along z (Å per unit time) | 0.363 | 0.334 | `(k_down − k_up) a (1 − c)` |
+| quantity | kMC | theory | formula |
+| --- | --- | --- | --- |
+| slope along `y` (Å² per unit time) | **7.89** | **7.97** (uncorrelated: 9.29) | `2 k a² (1 − c) f_SC(c)`, with `f_SC(0.4) ≈ 0.858` |
+| drift velocity along `z` (Å per unit time) | **0.343** | **0.334** | `(k_down − k_up) a (1 − c)` |
 
-These estimates ignore that successive hops of a vacancy are correlated, so they are a guide
-rather than exact values. The drift velocity follows from `MSD_z − MSD_y = (v t)²`. The table
-is for the default seed; five seeds gave slopes along y from 8.6 to 9.3, and four of them
-drift velocities from 0.33 to 0.37.
-
-The lattice is smaller than in the manual (12³ instead of 20³ cells), which keeps the run
-short while every vacancy still makes about 700 hops. That matters: each vacancy keeps its
-last 200 positions, and `safeCutoff` uses the filled buffers to tell up to which time lag the
-MSD can be trusted (39.5 here). In a run of 60 000 steps the buffers never fill; `safeCutoff`
-then returns all 100 bins, although those at long time lags hold little or no data.
+Unlike the collective ASEP drift along `z`—which obeys the exact mean-field
+blocking factor `(1 − c)`—tracer self-diffusion of tagged vacancies along `y`
+is reduced by backward-hop correlations (`f_SC(c) < 1`, Kehr, Kutner & Binder
+1981). The drift velocity is extracted from `MSD_z(t) − MSD_y(t) = (v t)²`.
 
 ## Command line
 
 ```bash
 cd examples/diffusion_3d
-python -m pykmclib.cli --config-dir conf model=diffusion_3d
-python -m pykmclib.cli -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
+pykmclib --config-dir conf model=diffusion_3d
+pykmclib -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
 ```
 
-[`conf/model/diffusion_3d.yaml`](conf/model/diffusion_3d.yaml) refers to the functions of
-`diffusion_3d.py`, so the command is run from this directory (with the `pykmclib` script use
-`PYTHONPATH=. pykmclib ...`).
+[`conf/model/diffusion_3d.yaml`](conf/model/diffusion_3d.yaml) calls
+`diffusion_3d.build_configuration` and `diffusion_3d.build_interactions` from
+the current directory (`pykmclib` adds the working directory to `sys.path`
+automatically).
 
-## Reference
+## References
 
 - M. Leetmaa and N. V. Skorodumova, Comput. Phys. Commun. 185 (2014) 2340.
   DOI: [10.1016/j.cpc.2014.04.017](https://doi.org/10.1016/j.cpc.2014.04.017)
+- K. W. Kehr, R. Kutner and K. Binder, *Diffusion in concentrated lattice
+  gases: Self-diffusion of noninteracting particles in three-dimensional
+  lattices*, Phys. Rev. B 23 (1981) 4931.
+  DOI: [10.1103/PhysRevB.23.4931](https://doi.org/10.1103/PhysRevB.23.4931)

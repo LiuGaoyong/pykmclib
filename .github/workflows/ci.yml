@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # reused by wheels.yml before publishing releases
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,17 +16,30 @@ concurrency:
 
 jobs:
   lint:
-    name: ruff
+    name: Ruff
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       # Only the linter is needed here, so the C++ extension is not built.
       - run: uv sync --only-group dev --no-install-project
-      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff check . --output-format github
       - run: uv run --no-sync ruff format --check .
+
+  typecheck:
+    name: Pyright
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install the toolchain
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: uv sync --all-groups --extra examples
+      - run: uv run pyright
 
   test:
     name: build + test (${{ matrix.os }}, cp${{ matrix.python }})
@@ -33,9 +50,9 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
 
@@ -54,7 +71,14 @@ jobs:
       - name: Sync the environment
         run: uv sync --all-groups --python ${{ matrix.python }}
 
+      - name: Run the test suite with coverage report
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: >-
+          uv run --python ${{ matrix.python }} pytest -q
+          --cov=pykmclib --cov-report=term-missing:skip-covered
+
       - name: Run the test suite
+        if: matrix.os != 'ubuntu-latest' || matrix.python != '3.12'
         run: uv run --python ${{ matrix.python }} pytest -q
 
       - name: Run the upstream KMCLib unit tests
@@ -87,11 +111,12 @@ jobs:
     name: vendored snapshot + upstream functional tests
     runs-on: ubuntu-latest
     steps:
-      # Full history: upstream_info.py reads the subtree sync commits.
-      - uses: actions/checkout@v4
+      # Full history: upstream_info.py reads the subtree sync commits and the
+      # freeze check verifies no non-merge commit edited third_party/KMCLib.
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
 
@@ -100,9 +125,16 @@ jobs:
 
       - run: uv sync --all-groups
 
-      # Nobody is supposed to edit third_party/KMCLib: it is a git subtree.
+      # Nobody is supposed to edit third_party/KMCLib: updates arrive only via
+      # `git subtree pull` (which creates a merge commit).
       - name: The vendored snapshot must be untouched
         run: |
+          direct=$(git log --first-parent --no-merges --oneline -- third_party/KMCLib)
+          if [ -n "$direct" ]; then
+            echo "Direct edits found in third_party/KMCLib - see docs/upstream-notes.md"
+            echo "$direct"
+            exit 1
+          fi
           if [ -n "$(git status --porcelain third_party/KMCLib)" ]; then
             echo "third_party/KMCLib has local modifications - see docs/upstream-notes.md"
             git status --porcelain third_party/KMCLib
@@ -112,7 +144,7 @@ jobs:
       - name: Which upstream commit is vendored
         run: uv run python scripts/upstream_info.py
 
-      # The Python front end is generated from the vendored sources.
+      # src/pykmclib/_core is mechanically synced from the vendored sources.
       - name: The generated Python layer must match the snapshot
         run: uv run python scripts/gen_python_layer.py --check
 

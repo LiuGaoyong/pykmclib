@@ -23,8 +23,11 @@ hydra-core 1.4 or newer; the requirements of pykmclib select a suitable version.
 
 from __future__ import annotations
 
+import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 __all__ = ["main", "run", "site_types"]
 
@@ -43,36 +46,80 @@ Upgrade it with:
 """
 
 
-def site_types(default, count, overrides=None):
+def site_types(
+    default: str,
+    count: int,
+    overrides: Mapping[int | str, str] | None = None,
+) -> list[str]:
     """Build the ``types`` list of a configuration without spelling out every site.
 
     :param default: The type of every site that is not overridden.
-    :param count: The total number of sites.
+    :param count: The total number of sites (must be non-negative).
     :param overrides: A mapping from site index to type.
     :returns: A list with ``count`` type names.
     """
-    count = int(count)
-    types = [default] * count
-    for index, name in (overrides or {}).items():
-        index = int(index)
-        if not 0 <= index < count:
+    if isinstance(count, bool):
+        raise ValueError("site count must be a non-negative integer")
+    n_sites = int(count)
+    if n_sites < 0:
+        raise ValueError(f"site count must be non-negative, got {n_sites}")
+    types = [default] * n_sites
+    for raw_index, name in (overrides or {}).items():
+        if isinstance(raw_index, bool):
+            raise ValueError("site index must be an integer")
+        index = int(raw_index)
+        if not 0 <= index < n_sites:
             raise ValueError(
-                f"site index {index} is outside the range 0..{count - 1}"
+                f"site index {index} is outside the range 0..{n_sites - 1}"
             )
         types[index] = name
     return types
 
 
-def _rate_calculator(spec):
-    """Resolve ``model.rate_calculator``: a dotted class path or the name of a built-in calculator."""
-    if isinstance(spec, str) and "." in spec:
-        from hydra.utils import get_class
+def _rate_calculator(spec: Any) -> Any:
+    """Resolve ``model.rate_calculator`` from YAML.
 
-        return get_class(spec)
+    Supported forms:
+    - Name of a built-in C++ calculator (e.g. ``"IsingTestCalculator"``).
+    - Dotted Python class path (e.g. ``"ising.IsingRateCalculator"``).
+    - Mapping with ``_target_`` (instantiated as a factory returning a
+      ``KMCRateCalculatorPlugin`` subclass).
+    - Mapping with ``_class_`` plus parameter keys (resolved via
+      :func:`pykmclib.configure_rate_calculator`).
+    """
+    if isinstance(spec, str):
+        if "." in spec:
+            from hydra.utils import get_class
+
+            return get_class(spec)
+        return spec
+
+    if isinstance(spec, Mapping):
+        if "_target_" in spec:
+            from hydra.utils import instantiate
+
+            return instantiate(spec, _convert_="all")
+        if "_class_" in spec:
+            from hydra.utils import get_class
+            from omegaconf import OmegaConf
+
+            from pykmclib.core import configure_rate_calculator
+
+            plain = (
+                OmegaConf.to_container(spec, resolve=True)
+                if OmegaConf.is_config(spec)
+                else dict(spec)
+            )
+            assert isinstance(plain, dict)
+            target = plain.pop("_class_")
+            cls = get_class(str(target))
+            params = {str(key): value for key, value in plain.items()}
+            return configure_rate_calculator(cls, **params)
+
     return spec
 
 
-def run(cfg, output_dir):
+def run(cfg: Any, output_dir: str | os.PathLike[str]) -> Any:
     """Build the model described by ``cfg``, run it, and write the results to ``output_dir``.
 
     :param cfg: The composed configuration (see ``pykmclib/conf/config.yaml``).
@@ -83,58 +130,70 @@ def run(cfg, output_dir):
 
     from pykmclib import KMCLatticeModel
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
 
-    # The front end checks its arguments against the builtin containers, so
-    # the OmegaConf nodes are converted to plain lists and dicts.
+    # The upstream front end checks its arguments against builtin containers, so
+    # OmegaConf nodes are converted to plain lists and dicts.
     configuration = instantiate(cfg.model.configuration, _convert_="all")
     interactions = instantiate(cfg.model.interactions, _convert_="all")
-    if cfg.model.get("rate_calculator") is not None:
+    rate_spec = cfg.model.get("rate_calculator")
+    if rate_spec is not None:
         interactions.setRateCalculator(
-            rate_calculator=_rate_calculator(cfg.model.rate_calculator)
+            rate_calculator=_rate_calculator(rate_spec)
         )
     model = KMCLatticeModel(
         configuration=configuration, interactions=interactions
     )
 
     control_parameters = instantiate(cfg.control, _convert_="all")
-    analysis = [instantiate(plugin, _convert_="all") for plugin in cfg.analysis]
-    breakers = [instantiate(plugin, _convert_="all") for plugin in cfg.breakers]
+    analysis = [
+        instantiate(plugin, _convert_="all")
+        for plugin in (cfg.get("analysis") or ())
+    ]
+    breakers = [
+        instantiate(plugin, _convert_="all")
+        for plugin in (cfg.get("breakers") or ())
+    ]
 
     trajectory_filename = cfg.trajectory.filename
     if trajectory_filename is not None:
-        trajectory_filename = str(output_dir / trajectory_filename)
+        trajectory_path = out_path / str(trajectory_filename)
+        trajectory_path.parent.mkdir(parents=True, exist_ok=True)
+        trajectory_filename = str(trajectory_path)
 
+    quiet = bool(cfg.get("quiet", False))
     model.run(
         control_parameters=control_parameters,
         trajectory_filename=trajectory_filename,
         trajectory_type=cfg.trajectory.type,
-        # The front end only accepts non-empty plugin lists.
         analysis=analysis or None,
         breakers=breakers or None,
+        quiet=quiet,
     )
 
     for index, plugin in enumerate(analysis):
         if hasattr(plugin, "printResults"):
-            with open(
-                output_dir / f"analysis_{index}_{type(plugin).__name__}.txt",
-                "w",
-            ) as stream:
+            result_path = (
+                out_path / f"analysis_{index}_{type(plugin).__name__}.txt"
+            )
+            with result_path.open("w", encoding="utf-8") as stream:
                 plugin.printResults(stream)
     return model
 
 
-def _version_tuple(version):
+def _version_tuple(version: str) -> tuple[int, ...]:
     """The leading ``(major, minor)`` of a version string."""
-    parts = []
+    parts: list[int] = []
     for part in version.split(".")[:2]:
         digits = "".join(character for character in part if character.isdigit())
         parts.append(int(digits or 0))
     return tuple(parts)
 
 
-def _hydra_problem(hydra_version, python_version):
+def _hydra_problem(
+    hydra_version: str, python_version: tuple[int, ...]
+) -> str | None:
     """Why this hydra-core cannot be used on this Python, or ``None`` if it can."""
     # The argument parser of hydra-core < 1.4 raises on Python 3.14.
     if tuple(python_version[:2]) >= (3, 14) and _version_tuple(
@@ -144,13 +203,13 @@ def _hydra_problem(hydra_version, python_version):
     return None
 
 
-def _task(cfg):
+def _task(cfg: Any) -> None:
     from hydra.core.hydra_config import HydraConfig
 
     run(cfg, HydraConfig.get().runtime.output_dir)
 
 
-def main():
+def main() -> int:
     """Entry point of the ``pykmclib`` command."""
     try:
         import hydra
@@ -158,10 +217,15 @@ def main():
         sys.stderr.write(_MISSING_HYDRA)
         return 1
 
-    problem = _hydra_problem(hydra.__version__, sys.version_info)
+    problem = _hydra_problem(hydra.__version__, tuple(sys.version_info[:2]))
     if problem is not None:
         sys.stderr.write(problem)
         return 1
+
+    # Console-script entry points omit the working directory from sys.path,
+    # whereas local model modules referenced in YAML live there.
+    if "" not in sys.path:
+        sys.path.insert(0, "")
 
     hydra.main(version_base="1.3", config_path="conf", config_name="config")(
         _task

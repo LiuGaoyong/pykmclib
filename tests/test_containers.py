@@ -54,22 +54,41 @@ def test_std_map_facade():
     assert mapping == {"A": 1, "B": 2, "C": 3}
 
 
+def test_std_vector_rejects_bool_and_negative_sizes():
+    with pytest.raises(TypeError):
+        Backend.StdVectorInt(True)
+    with pytest.raises(TypeError):
+        Backend.StdVectorInt(True, 1)
+    with pytest.raises(ValueError):
+        Backend.StdVectorInt(-1)
+    with pytest.raises(ValueError):
+        Backend.StdVectorInt(-2, 0)
+
+
 def test_coordinate_indexing_round_trip():
     coordinate = Backend.Coordinate(1.0, 2.0, 3.0)
+    assert len(coordinate) == 3
     assert coordinate[0] == 1.0
-    coordinate[2] = 7.5
+    assert coordinate[-1] == 3.0
+    assert coordinate[-3] == 1.0
+    coordinate[-1] = 7.5
     assert coordinate.z() == 7.5
     with pytest.raises(IndexError):
         coordinate[3]
+    with pytest.raises(IndexError):
+        coordinate[-4]
 
 
 def test_type_bucket_indexing_and_len():
     bucket = Backend.TypeBucket(2)
-    bucket[1] = 4
+    bucket[-1] = 4
     assert len(bucket) == size_of(bucket) == 2
     assert bucket[1] == 4
+    assert bucket[-1] == 4
     with pytest.raises(IndexError):
         bucket[2]
+    with pytest.raises(IndexError):
+        bucket[-3]
 
 
 def size_of(value):

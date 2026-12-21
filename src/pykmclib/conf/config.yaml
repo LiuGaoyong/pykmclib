@@ -25,6 +25,9 @@ trajectory:
 analysis: []
 breakers: []
 
+# Silence `KMCLib:` progress banners written to stdout.
+quiet: false
+
 hydra:
   job:
     name: pykmclib

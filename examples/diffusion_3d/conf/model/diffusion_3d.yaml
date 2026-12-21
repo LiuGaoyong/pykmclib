@@ -5,8 +5,8 @@
 # file can be imported:
 #
 #   cd examples/diffusion_3d
-#   python -m pykmclib.cli --config-dir conf model=diffusion_3d
-#   python -m pykmclib.cli -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
+#   pykmclib --config-dir conf model=diffusion_3d
+#   pykmclib -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
 model:
   configuration:
     _target_: diffusion_3d.build_configuration

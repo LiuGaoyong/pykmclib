@@ -129,12 +129,13 @@ Prerequisite: the sdist for that version is already on PyPI (conda-forge builds 
 This repository does not carry a recipe; it is written in the pull request against
 `conda-forge/staged-recipes`.
 
-1. Add `recipes/pykmclib/meta.yaml` in a fork of `conda-forge/staged-recipes`, with the PyPI sdist
-   and its sha256 as the source, and open a PR. The build script is
-   `{{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation`. The recipe's build
-   dependencies are the compilers + `cmake >=3.21` + `ninja`; the host section has
-   `python`/`pip`/`scikit-build-core`/`pybind11`/`numpy`; the run section has `python`, `numpy` and
-   `hydra-core`. Both `LICENSE` and `third_party/KMCLib/LICENSE.txt` go into `license_file`.
+1. Add `recipes/pykmclib/meta.yaml` in a fork of `conda-forge/staged-recipes` (or update
+   `pykmclib-feedstock` on new releases), with the PyPI sdist and its sha256 as the source. The
+   build script is `{{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation`. The recipe's
+   build dependencies are the compilers + `cmake >=3.21` + `ninja`; the host section has
+   `python`/`pip`/`scikit-build-core`/`pybind11`/`numpy`; the run section has `python`, `numpy`,
+   and `hydra-core`. Set `license: GPL-3.0-only` (matching upstream KMCLib) and include both
+   `LICENSE` and `third_party/KMCLib/LICENSE.txt` in `license_file`.
 2. After the merge, `pykmclib-feedstock` is generated automatically, and the autotick bot opens PRs
    for later versions.
 

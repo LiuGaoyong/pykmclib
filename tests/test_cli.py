@@ -52,6 +52,10 @@ def test_site_types_fills_and_overrides():
     assert site_types("A", 4, {1: "B", "3": "C"}) == ["A", "B", "A", "C"]
     with pytest.raises(ValueError):
         site_types("A", 4, {4: "B"})
+    with pytest.raises(ValueError):
+        site_types("A", -1)
+    with pytest.raises(ValueError):
+        site_types("A", True)  # type: ignore[arg-type]
 
 
 def test_missing_hydra_is_reported(tmp_path):
@@ -65,7 +69,9 @@ def test_missing_hydra_is_reported(tmp_path):
 
 
 def test_old_hydra_is_rejected_on_python_3_14():
-    assert "1.3.8" in _hydra_problem("1.3.8", (3, 14, 0))
+    problem = _hydra_problem("1.3.8", (3, 14, 0))
+    assert problem is not None
+    assert "1.3.8" in problem
     assert _hydra_problem("1.3.8", (3, 13, 9)) is None
     assert _hydra_problem("1.4.0rc3", (3, 14, 0)) is None
     assert _hydra_problem("2.0", (3, 15, 0)) is None
@@ -74,16 +80,96 @@ def test_old_hydra_is_rejected_on_python_3_14():
 def test_packaged_example_runs(tmp_path):
     result = pykmclib(
         "model=diffusion1d",
-        "control.number_of_steps=200",
-        "control.dump_interval=100",
+        "control.number_of_steps=5000",
+        "control.dump_interval=5000",
         "control.seed=3",
+        "quiet=true",
         cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
+    assert "KMCLib:" not in result.stdout
 
     (output,) = run_directories(tmp_path)
-    assert (output / "traj.xyz").read_text().strip()
-    assert "MSD_x" in (output / "analysis_0_OnTheFlyMSD.txt").read_text()
+    assert (output / "traj.xyz").read_text(encoding="utf-8").strip()
+    msd_lines = (
+        (output / "analysis_0_OnTheFlyMSD.txt")
+        .read_text(encoding="utf-8")
+        .strip()
+        .splitlines()
+    )
+    assert "MSD_x" in msd_lines[0]
+    # Regression test: t_max=50.0 populates dozens of valid MSD bins (the old
+    # t_max=2500.0 default left 98/100 bins empty).
+    assert len(msd_lines) > 50
+
+
+def test_null_analysis_and_parameterized_rate_calculator_from_cwd(tmp_path):
+    (tmp_path / "local_model.py").write_text(
+        """\
+import numpy as np
+from pykmclib import (
+    KMCConfiguration,
+    KMCInteractions,
+    KMCLattice,
+    KMCProcess,
+    KMCRateCalculatorPlugin,
+    KMCUnitCell,
+)
+
+def build_config():
+    cell = KMCUnitCell(np.eye(3), [[0.0, 0.0, 0.0]])
+    lat = KMCLattice(cell, (4, 1, 1), (True, False, False))
+    return KMCConfiguration.from_uniform(lat, "A", possible_types=["A", "B"])
+
+def build_inter():
+    return KMCInteractions([
+        KMCProcess([[0, 0, 0]], ["A"], ["B"], basis_sites=[0], rate_constant=1.0),
+        KMCProcess([[0, 0, 0]], ["B"], ["A"], basis_sites=[0], rate_constant=1.0),
+    ])
+
+class ScaledRate(KMCRateCalculatorPlugin):
+    scale = 1.0
+    def rate(self, coords, before, after, rate_constant, number, where):
+        return rate_constant * self.scale
+""",
+        encoding="utf-8",
+    )
+    conf_dir = tmp_path / "conf" / "model"
+    conf_dir.mkdir(parents=True)
+    (conf_dir / "local.yaml").write_text(
+        """\
+# @package _global_
+model:
+  configuration:
+    _target_: local_model.build_config
+  interactions:
+    _target_: local_model.build_inter
+  rate_calculator:
+    _class_: local_model.ScaledRate
+    scale: 2.5
+control:
+  number_of_steps: 20
+  dump_interval: 20
+  seed: 1
+analysis: null
+breakers: null
+quiet: true
+""",
+        encoding="utf-8",
+    )
+
+    # Strip "" before invoking main() to mimic an installed console script.
+    result = pykmclib(
+        "--config-dir",
+        "conf",
+        "model=local",
+        "model.rate_calculator.scale=5.0",
+        cwd=tmp_path,
+        prelude="import sys; sys.path[:] = [p for p in sys.path if p != '']; ",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "KMCLib:" not in result.stdout
+    assert len(run_directories(tmp_path)) == 1
 
 
 def test_model_from_scripts(tmp_path):

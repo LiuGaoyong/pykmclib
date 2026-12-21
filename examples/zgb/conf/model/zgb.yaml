@@ -5,8 +5,8 @@
 # imported:
 #
 #   cd examples/zgb
-#   python -m pykmclib.cli --config-dir conf model=zgb
-#   python -m pykmclib.cli -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
+#   pykmclib --config-dir conf model=zgb
+#   pykmclib -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
 model:
   configuration:
     _target_: zgb.build_configuration

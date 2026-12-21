@@ -26,8 +26,6 @@ Reference: I. Langmuir, J. Am. Chem. Soc. 40 (1918) 1361.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import sys
 from pathlib import Path
 
@@ -165,8 +163,9 @@ def measure_coverage(ratio, size=20, steps=100_000, seed=1):
         seed=seed,
     )
     # Silence the progress messages of the library: this run is one of a series.
-    with contextlib.redirect_stdout(io.StringIO()):
-        model.run(control_parameters=control_parameters, analysis=[coverage])
+    model.run(
+        control_parameters=control_parameters, analysis=[coverage], quiet=True
+    )
     return coverage.result(skip=1)
 
 

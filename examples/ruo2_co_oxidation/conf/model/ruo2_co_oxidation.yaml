@@ -5,8 +5,8 @@
 # classes of that file can be imported:
 #
 #   cd examples/ruo2_co_oxidation
-#   python -m pykmclib.cli --config-dir conf model=ruo2_co_oxidation
-#   python -m pykmclib.cli -m --config-dir conf model=ruo2_co_oxidation model.interactions.p_co=2,7,15
+#   pykmclib --config-dir conf model=ruo2_co_oxidation
+#   pykmclib -m --config-dir conf model=ruo2_co_oxidation model.interactions.p_co=2,7,15
 model:
   configuration:
     _target_: ruo2_co_oxidation.build_configuration

@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 def gen_python_layer():
     spec = importlib.util.spec_from_file_location("gen_python_layer", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

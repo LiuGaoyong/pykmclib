@@ -32,8 +32,6 @@ References:
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import sys
 from pathlib import Path
 
@@ -94,6 +92,9 @@ def build_interactions(y=0.45, reaction_rate=1000.0):
     hits each site. The reaction of the original model is instantaneous; here it
     is merely much faster (``reaction_rate``) than adsorption.
     """
+    if not 0.0 < float(y) < 1.0:
+        raise ValueError(f"CO gas fraction y must lie in (0, 1), got {y}")
+
     site = [0.0, 0.0, 0.0]
     right, left = [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]
     up, down = [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]
@@ -185,13 +186,7 @@ class Poisoned(KMCBreakerPlugin):
         self.species = None  # set to "CO" or "O" when the surface is poisoned
 
     def evaluate(self, step, time, configuration):
-        counts = dict(
-            zip(
-                configuration.possibleTypes(),
-                configuration.particlesPerType(),
-                strict=True,
-            )
-        )
+        counts = configuration.type_counts()
         if counts["E"] == 0 and (counts["CO"] == 0 or counts["O"] == 0):
             self.species = "CO" if counts["O"] == 0 else "O"
             return True
@@ -221,12 +216,12 @@ def simulate(y, size=40, steps=100_000, seed=1):
         )
         # Silence the progress messages of the library: this run is one of a
         # series.
-        with contextlib.redirect_stdout(io.StringIO()):
-            model.run(
-                control_parameters=control_parameters,
-                analysis=analysis,
-                breakers=[poisoned],
-            )
+        model.run(
+            control_parameters=control_parameters,
+            analysis=analysis,
+            breakers=[poisoned],
+            quiet=True,
+        )
 
     # First let the surface reach its steady state. A model can be run several
     # times; each run continues from the configuration and the time at which
@@ -250,15 +245,18 @@ def simulate(y, size=40, steps=100_000, seed=1):
             "rate": 0.0,
         }
 
-    # One row per block, one column per type in the order of `possible_types`
-    # after the wildcard "*".
+    # Look up species columns dynamically from the configuration's backend type
+    # order instead of hardcoding indices.
     blocks = np.array(composition.data())
     if len(blocks) == 0:
         blocks = np.array([configuration.particlesPerType()], dtype=float)
+    type_names = list(configuration._backend().typeNames())
+    co_col = type_names.index("CO")
+    o_col = type_names.index("O")
     return {
         "state": "reactive",
-        "co": float(blocks[:, 2].mean() / sites),
-        "o": float(blocks[:, 3].mean() / sites),
+        "co": float(blocks[:, co_col].mean() / sites),
+        "o": float(blocks[:, o_col].mean() / sites),
         "rate": reactions.rate(),
     }
 

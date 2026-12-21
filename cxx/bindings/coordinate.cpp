@@ -3,6 +3,9 @@
 namespace {
 
 double coord_get(const Coordinate &c, int i) {
+    if (i < 0) {
+        i += 3;
+    }
     if (i < 0 || i > 2) {
         throw py::index_error("Coordinate index out of range.");
     }
@@ -10,6 +13,9 @@ double coord_get(const Coordinate &c, int i) {
 }
 
 void coord_set(Coordinate &c, int i, const double value) {
+    if (i < 0) {
+        i += 3;
+    }
     if (i < 0 || i > 2) {
         throw py::index_error("Coordinate index out of range.");
     }
@@ -32,6 +38,7 @@ void bind_coordinate(py::module_ &m) {
         .def("distanceToOrigin", &Coordinate::distanceToOrigin)
         .def("data", &Coordinate::data)
         .def("print", &Coordinate::print)
+        .def("__len__", [](const Coordinate &) { return 3; })
         .def("__getitem__", &coord_get)
         .def("__setitem__", &coord_set)
         .def(py::self == py::self)

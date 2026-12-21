@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from pykmclib import (
+    Error,
     KMCConfiguration,
     KMCControlParameters,
     KMCInteractions,
@@ -14,7 +15,6 @@ from pykmclib import (
     KMCProcess,
     KMCUnitCell,
 )
-from pykmclib.Exceptions.Error import Error
 
 
 def build_model(types=None, possible_types=("A", "B"), processes=None):
