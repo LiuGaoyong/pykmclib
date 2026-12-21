@@ -4,6 +4,7 @@
 [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/pykmclib.svg)](https://anaconda.org/conda-forge/pykmclib)
 [![PyPI version](https://img.shields.io/pypi/v/pykmclib)](https://pypi.org/project/pykmclib/)
 [![PyPI Downloads](https://static.pepy.tech/badge/pykmclib)](https://pepy.tech/projects/pykmclib)
+[![Docs](https://img.shields.io/badge/docs-EN%20%7C%20%E4%B8%AD%E6%96%87-indigo)](https://liugaoyong.github.io/pykmclib/)
 
 **pykmclib** is a modern Python re-packaging and further development of
 [KMCLib](https://github.com/leetmaa/KMCLib), a general framework for lattice
@@ -12,35 +13,46 @@ KMCLib's original C++ implementation (kept untouched as a frozen upstream
 subtree), bound with **pybind11** and built with **scikit-build-core + CMake**,
 with prebuilt wheels on PyPI and conda-forge.
 
-> Status: `0.0.2` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass and 3
-> are known platform/NumPy/timing failures (see
-> [docs/porting-notes.md](docs/porting-notes.md)); all 8 end-to-end upstream
-> functional tests pass.
+- **Bilingual Documentation**: [English](https://liugaoyong.github.io/pykmclib/) | [简体中文](https://liugaoyong.github.io/pykmclib/zh/)
+- **Status**: `0.1.0` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass
+  and 3 are known platform/NumPy/timing failures (see
+  [porting-notes.md](docs/en/developer/porting-notes.md)); all 8 end-to-end
+  upstream functional tests pass.
 
 ## Features
 
 - **Untouched upstream C++ core**: the original KMCLib C++ engine lives frozen
   in `third_party/KMCLib/` and is exposed via pybind11 across Linux, macOS, and
   Windows (CPython 3.10–3.14).
-- **Clean `_core` / `core` Python layering**:
-  - `pykmclib._core` is a mechanically synchronized mirror of upstream KMCLib's
+- **Functional package architecture**:
+  - `pykmclib._core` — mechanically synchronized mirror of upstream KMCLib's
     Python front end (`scripts/gen_python_layer.py --check` enforces zero drift).
-  - `pykmclib.core` (re-exported at package root `pykmclib`) subclasses every
-    `_core` component to add full type annotations, Pythonic properties
-    (`KMCLatticeModel.simulation_time`, `KMCConfiguration.type_counts()`,
-    `KMCConfiguration.coverages()`, `KMCConfiguration.from_uniform()`,
-    `KMCLattice.global_index()`), `pathlib.Path` trajectories, `quiet=True`
-    runs, safe int-to-float coercion, and parameterized rate calculators
-    (`KMCRateCalculatorPlugin.configured(...)`, `setRateCalculator(cls, **params)`).
-- **Built-in scientific plugins**: `TimeAveragedComposition` (exact
-  residence-time-weighted block averages and standard errors), `EventCounter`
-  (process counts and turnover frequency), `TimeLimitBreaker`, and
-  `suppress_output()`.
-- **Hydra CLI**: run models, parameter overrides, and sweeps (`-m`) from YAML
-  or KMCLib-style scripts via the `pykmclib` command, including parameterized
-  Python rate calculators (`_class_` + parameters).
+  - `pykmclib.core` (including `pykmclib.core.backend`) — typed simulation
+    kernel subclassing `_core`, adding `KMCConfiguration.from_uniform()`,
+    `.type_counts()`, `.coverages()`, `.type_names()`, `.type_indices()`,
+    `.types_grid()`, `KMCProcess.hop()`, `.site_reaction()`, `.pair_reaction()`,
+    `KMCLatticeModel.simulation_time`, `.steps_executed`, `.available_sites`,
+    `.total_rate`, `.step(n)`, shorthand `run(steps=..., seed=...)`,
+    `quiet=True`, and `pathlib.Path` trajectory support.
+  - `pykmclib.analysis` — `OnTheFlyMSD`, `TimeAveragedComposition` (exact
+    residence-time-weighted block averages and standard errors), `EventCounter`
+    (process counts and turnover frequency), `Composition`, `ProcessStatistics`,
+    and `TimeStepDistribution`.
+  - `pykmclib.plugins` — `KMCRateCalculatorPlugin` (zero-boxing NumPy callbacks
+    and `.configured(...)`), `configure_rate_calculator()`, `KMCBreakerPlugin`,
+    and `TimeLimitBreaker`.
+  - `pykmclib.io` — KMCLib-style script loaders supporting `pathlib.Path`.
+  - `pykmclib.cli` — Hydra-powered `pykmclib` command (`python -m pykmclib.cli`)
+    for YAML runs, overrides, and sweeps (`-m`).
+- **Measured C++ & Python speedups** (bit-for-bit identical to `_core`,
+  reproducible via `uv run python benchmarks/bench_kmc.py`):
+  - **1.22×–1.35×** faster bare and `OnTheFlyMSD` runs via C++ chunked stepping
+    (`runSteps` / `runStepsWithMSD`).
+  - **10.5×** faster `config.types()` and **24.1×** faster `config.type_indices()`.
+  - **1.38×** faster `TimeAveragedComposition` runs and **2.65×** faster
+    large-lattice backend setup.
 - **Typed package**: ships `py.typed`, generated C++ backend stubs
-  (`Backend/_backend.pyi`), and Pyright-checked `pykmclib.core` APIs.
+  (`core/backend/_backend.pyi`), and Pyright-checked APIs.
 
 ## Installation
 
@@ -58,6 +70,7 @@ Optional extras and source installs:
 
 ```bash
 pip install "pykmclib[examples]"              # adds matplotlib for example figures
+pip install "pykmclib[docs]"                  # MkDocs Material bilingual docs toolchain
 pip install --no-binary pykmclib pykmclib     # build from the self-contained sdist (CMake >= 3.21, C++17)
 pip install git+https://github.com/LiuGaoyong/pykmclib.git
 ```
@@ -77,10 +90,8 @@ A 1D diffusion model: a periodic chain of 10 lattice sites, with a single B
 atom in the middle performing a random walk in a sea of A atoms.
 
 ```python
-import numpy as np
 from pykmclib import (
     KMCConfiguration,
-    KMCControlParameters,
     KMCInteractions,
     KMCLattice,
     KMCLatticeModel,
@@ -90,7 +101,7 @@ from pykmclib import (
 )
 
 unit_cell = KMCUnitCell(
-    cell_vectors=np.array([[5.2, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+    cell_vectors=[[5.2, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
     basis_points=[[0.0, 0.0, 0.0]],
 )
 lattice = KMCLattice(
@@ -104,51 +115,38 @@ configuration = KMCConfiguration.from_uniform(
     possible_types=["A", "B"],
 )
 
-left = KMCProcess(
-    [[0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]],
-    elements_before=["B", "A"],
-    elements_after=["A", "B"],
-    basis_sites=[0],
-    rate_constant=1.5,
-)
-right = KMCProcess(
-    [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-    elements_before=["B", "A"],
-    elements_after=["A", "B"],
-    basis_sites=[0],
-    rate_constant=1.5,
-)
+left = KMCProcess.hop([-1, 0, 0], species="B", vacancy="A", rate_constant=1.5)
+right = KMCProcess.hop([+1, 0, 0], species="B", vacancy="A", rate_constant=1.5)
 interactions = KMCInteractions(processes=[left, right], implicit_wildcards=True)
 
 model = KMCLatticeModel(configuration=configuration, interactions=interactions)
 msd = OnTheFlyMSD(history_steps=200, n_bins=100, t_max=50.0, track_type="B")
 
 model.run(
-    KMCControlParameters(
-        number_of_steps=200_000,
-        dump_interval=50_000,
-        analysis_interval=1,
-        seed=1234,
-    ),
+    steps=200_000,
+    dump_interval=50_000,
+    analysis_interval=1,
+    seed=1234,
     trajectory_filename="traj.xyz",
     trajectory_type="xyz",
     analysis=[msd],
+    quiet=True,
 )
 print(
     f"Finished at t = {model.simulation_time:.2f}, counts = {configuration.type_counts()}"
 )
 ```
 
-Concepts such as `sites`, `rates`, and `interactions` follow the upstream
-KMCLib manual (<http://leetmaa.github.io/KMCLib/manual-v1.1/>). To port
-upstream KMCLib scripts, change `from KMCLib import ...` to
-`from pykmclib import ...`.
+To port upstream KMCLib scripts, change `from KMCLib import ...` to
+`from pykmclib import ...`. See the
+[Migration Guide](docs/en/user-guide/migration.md) for details.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds seven runnable models, each with a
-README comparing the simulation against an exact analytical result or primary
-literature:
+[`examples/`](examples/README.md) holds seven runnable models, each validated
+against an exact analytical result or primary literature (with bilingual guides
+in [docs/en/examples/](docs/en/examples/index.md) and
+[docs/zh/examples/](docs/zh/examples/index.md)):
 
 | Example | Model | Shows |
 | --- | --- | --- |
@@ -179,74 +177,41 @@ pykmclib model=diffusion1d quiet=true              # silence KMCLib stdout banne
 
 Each run writes its trajectory, one `analysis_<n>_<Plugin>.txt` (UTF-8) per
 analysis plugin, logs, and the resolved configuration (`.hydra/`) into
-`outputs/<date>/<time>` (or `multirun/...` with `-m`).
-
-A model can be defined in three ways:
-
-- **In YAML**: declare every component with `_target_`; see
-  [`src/pykmclib/conf/model/diffusion1d.yaml`](src/pykmclib/conf/model/diffusion1d.yaml)
-  and [`examples/langmuir/conf/model/langmuir.yaml`](examples/langmuir/conf/model/langmuir.yaml).
-  `pykmclib.cli.site_types` builds uniform site lists with index overrides.
-- **From local Python helper modules**: point `_target_` at functions/classes
-  in your working directory (the `pykmclib` entry point adds the current
-  working directory to `sys.path` automatically):
-
-  ```bash
-  cd examples/ising
-  pykmclib -m --config-dir conf model=ising model.rate_calculator.kbt_over_j=0.9,1.0,1.1,1.3
-  ```
-
-- **From upstream KMCLib-style Python scripts**:
-
-  ```bash
-  pykmclib model=script configuration_script=config.py interactions_script=processes.py
-  ```
-
-`model.rate_calculator` accepts a built-in C++ calculator name (e.g.
-`IsingTestCalculator`), a dotted Python class path, a `_target_` factory, or a
-parameterized `_class_` mapping (resolved via `configure_rate_calculator`).
-Use `pykmclib --cfg job model=diffusion1d` to inspect the composed config
-without running.
-
-## Changes relative to upstream
-
-| Change | Description |
-| --- | --- |
-| Packaging and build | scikit-build-core + CMake 3.21+, C++17; `mpiflag.h` and MD5 are generated/extracted in the build directory instead of mutating the source tree; `-Werror` and `cmake_force_cxx_compiler` dropped |
-| Binding layer | SWIG → **pybind11**, supporting Linux, macOS, and Windows; Python rate callbacks implemented with pybind11 trampolines |
-| `_core` / `core` layering | Upstream Python front end is mirrored verbatim (import-rewritten only) in `pykmclib._core`; `pykmclib.core` subclasses every class with type annotations, properties, and built-in plugins |
-| Dependencies | Runtime dependencies are `numpy` and `hydra-core`; pybind11 and CMake are build-time only |
-| Command line | New Hydra-powered `pykmclib` CLI (`cli.py` and `conf/`) |
-| Import side effects | Import-time banner removed; MPI is still initialized and finalized once |
-| Typing | Ships `py.typed`, generated `Backend/_backend.pyi`, and Pyright-checked `pykmclib.core` |
+`outputs/<date>/<time>` (or `multirun/...` with `-m`). See the
+[CLI Guide](docs/en/getting-started/cli.md) for all model declaration modes
+(pure YAML, local modules + `_class_` rate calculators, and KMCLib scripts).
 
 ## Repository layout
 
 ```text
 CMakeLists.txt             PEP 517 entry point
+mkdocs.yml                 Bilingual MkDocs Material documentation config
 cxx/                       CMake build glue, Linux compat shim, pybind11 bindings (`bindings/`)
 third_party/KMCLib/        Frozen git subtree snapshot of upstream KMCLib (never edited)
 src/pykmclib/
 ├── _core/                 Mechanically synced upstream Python front end (excluded from ruff/pyright)
-├── core/                  Typed pykmclib subclasses, plugins, and ergonomic helpers
-├── Backend/               Compiled `_backend` extension, SWIG-style façades, `_backend.pyi`
-├── cli.py                 Hydra CLI entry point
-└── conf/                  Packaged Hydra YAML configurations
+├── core/                  Typed simulation kernel subclasses (lazy __getattr__ exports)
+│   └── backend/           Compiled `_backend` extension, SWIG-style façades, `Custom`, `_backend.pyi`
+├── analysis/              On-the-fly & post-run analysis plugins
+├── plugins/               Custom rate calculators and loop breakers
+├── io/                    KMCLib-style script loaders
+└── cli/                   Hydra CLI (`app.py`, `__main__.py`, `conf/`)
 examples/                  Seven runnable scientific models (see examples/README.md)
+benchmarks/                Performance benchmarks & bit-for-bit `_core` equivalence suite
 tests/                     pytest suite
 scripts/                   gen_python_layer.py, gen_stubs.py, run_upstream_tests.py, upstream_info.py
-docs/                      upstream-notes.md, porting-notes.md, build-and-release.md
+docs/                      Bilingual (en/ & zh/) MkDocs documentation + assets/
 ```
 
-See [docs/upstream-notes.md](docs/upstream-notes.md) for why `third_party/KMCLib`
-is a git subtree rather than a submodule and how upstream syncing works.
+See [docs/en/developer/upstream-notes.md](docs/en/developer/upstream-notes.md)
+for why `third_party/KMCLib` is a git subtree and how upstream syncing works.
 
 ## Development
 
 Use [uv](https://docs.astral.sh/uv/) for the development environment:
 
 ```bash
-uv sync --all-groups                             # create .venv + compile the C++ extension
+uv sync --all-groups --extra examples --extra docs       # create .venv + compile _backend
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
@@ -255,12 +220,13 @@ uv run python scripts/run_upstream_tests.py --units      # upstream's 190 unit t
 uv run python scripts/run_upstream_tests.py --functests  # upstream end-to-end cases
 uv run python scripts/gen_python_layer.py --check        # verify _core/ matches third_party/KMCLib
 uv run python scripts/gen_stubs.py --check               # verify _backend.pyi matches bindings
-uv run python scripts/upstream_info.py                   # pinned upstream commit
+uv run python benchmarks/bench_kmc.py                    # performance & bit-for-bit check
+NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict       # verify bilingual docs build
 uv build                                                 # wheel + sdist
 ```
 
 These are the same checks CI runs (see [AGENTS.md](AGENTS.md) and
-[docs/build-and-release.md](docs/build-and-release.md)).
+[docs/en/developer/build-and-release.md](docs/en/developer/build-and-release.md)).
 
 ## Citation
 
@@ -296,8 +262,8 @@ For the on-the-fly MSD algorithm, please additionally cite:
 - **Modification notice (GPLv3 §5(a))**: `pykmclib` contains modifications and
   new Python/C++ binding code by LiuGaoyong (Copyright © 2026 LiuGaoyong),
   documented in [CHANGELOG.md](CHANGELOG.md),
-  [docs/porting-notes.md](docs/porting-notes.md), and
-  [docs/upstream-notes.md](docs/upstream-notes.md).
+  [docs/en/developer/porting-notes.md](docs/en/developer/porting-notes.md), and
+  [docs/en/developer/upstream-notes.md](docs/en/developer/upstream-notes.md).
 - **License texts**: The full GPLv3 text is shipped in [`LICENSE`](LICENSE)
   and upstream's copy in [`third_party/KMCLib/LICENSE.txt`](third_party/KMCLib/LICENSE.txt);
   both are included in every source distribution and wheel.
@@ -319,11 +285,12 @@ For the on-the-fly MSD algorithm, please additionally cite:
 ## Authors
 
 - LiuGaoyong (liugaoyong_88@163.com) — pykmclib packaging, pybind11 bindings,
-  `pykmclib.core`, Hydra CLI, and examples
+  functional Python layers, Hydra CLI, examples, and bilingual documentation
 - Mikael Leetmaa — original KMCLib C++ engine and Python front end
 
 ## Links
 
+- Documentation (EN / 中文): <https://liugaoyong.github.io/pykmclib/>
 - Homepage: <https://github.com/LiuGaoyong/pykmclib>
 - PyPI: <https://pypi.org/project/pykmclib/>
 - conda-forge: <https://anaconda.org/conda-forge/pykmclib>

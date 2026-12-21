@@ -1,10 +1,10 @@
-"""The SWIG-style container façades exposed through pykmclib.Backend.Backend."""
+"""The SWIG-style container façades exposed through pykmclib.core.backend.Backend."""
 
 from __future__ import annotations
 
 import pytest
 
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 
 def test_std_vector_default_construction_and_push_back():

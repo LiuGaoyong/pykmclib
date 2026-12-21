@@ -6,8 +6,10 @@ import subprocess
 import sys
 
 import pytest
+from omegaconf import OmegaConf
 
-from pykmclib.cli import _hydra_problem, site_types
+from pykmclib import KMCRateCalculatorPlugin
+from pykmclib.cli import _hydra_problem, _rate_calculator, run, site_types
 
 ENTRY_POINT = "import sys; from pykmclib.cli import main; sys.exit(main())"
 
@@ -29,6 +31,25 @@ processes = [
 ]
 interactions = KMCInteractions(processes=processes, implicit_wildcards=True)
 """
+
+
+class _DummyScaleCalc(KMCRateCalculatorPlugin):
+    scale = 1.0
+
+    def rate(
+        self,
+        coords,
+        types_before,
+        types_after,
+        rate_constant,
+        process_number,
+        global_coordinate,
+    ):
+        return rate_constant * self.scale
+
+
+def _dummy_rate_factory(scale: float = 2.0):
+    return _DummyScaleCalc.configured(scale=scale)
 
 
 def pykmclib(*args, cwd, prelude=""):
@@ -56,6 +77,114 @@ def test_site_types_fills_and_overrides():
         site_types("A", -1)
     with pytest.raises(ValueError):
         site_types("A", True)  # type: ignore[arg-type]
+
+
+def test_rate_calculator_resolution_modes():
+    assert _rate_calculator("IsingTestCalculator") == "IsingTestCalculator"
+
+    cls_path = f"{__name__}._DummyScaleCalc"
+    assert _rate_calculator(cls_path) is _DummyScaleCalc
+
+    configured = _rate_calculator({"_class_": cls_path, "scale": 4.5})
+    assert issubclass(configured, _DummyScaleCalc)
+    assert configured.scale == pytest.approx(4.5)
+
+    configured_omega = _rate_calculator(
+        OmegaConf.create({"_class_": cls_path, "scale": 7.5})
+    )
+    assert configured_omega.scale == pytest.approx(7.5)
+
+    via_factory = _rate_calculator(
+        {"_target_": f"{__name__}._dummy_rate_factory", "scale": 3.0}
+    )
+    assert issubclass(via_factory, _DummyScaleCalc)
+    assert via_factory.scale == pytest.approx(3.0)
+
+
+def test_in_process_cli_run_writes_analysis_and_trajectory(tmp_path):
+    cfg = OmegaConf.create(
+        {
+            "model": {
+                "configuration": {
+                    "_target_": "pykmclib.KMCConfiguration",
+                    "lattice": {
+                        "_target_": "pykmclib.KMCLattice",
+                        "unit_cell": {
+                            "_target_": "pykmclib.KMCUnitCell",
+                            "cell_vectors": [
+                                [1.0, 0.0, 0.0],
+                                [0.0, 1.0, 0.0],
+                                [0.0, 0.0, 1.0],
+                            ],
+                            "basis_points": [[0.0, 0.0, 0.0]],
+                        },
+                        "repetitions": [4, 1, 1],
+                        "periodic": [True, False, False],
+                    },
+                    "types": {
+                        "_target_": "pykmclib.cli.site_types",
+                        "default": "A",
+                        "count": 4,
+                        "overrides": {0: "B"},
+                    },
+                    "possible_types": ["A", "B"],
+                },
+                "interactions": {
+                    "_target_": "pykmclib.KMCInteractions",
+                    "implicit_wildcards": True,
+                    "processes": [
+                        {
+                            "_target_": "pykmclib.KMCProcess",
+                            "coordinates": [[0.0, 0.0, 0.0]],
+                            "elements_before": ["A"],
+                            "elements_after": ["B"],
+                            "basis_sites": [0],
+                            "rate_constant": 1.0,
+                        },
+                        {
+                            "_target_": "pykmclib.KMCProcess",
+                            "coordinates": [[0.0, 0.0, 0.0]],
+                            "elements_before": ["B"],
+                            "elements_after": ["A"],
+                            "basis_sites": [0],
+                            "rate_constant": 1.0,
+                        },
+                    ],
+                },
+                "rate_calculator": {
+                    "_class_": f"{__name__}._DummyScaleCalc",
+                    "scale": 2.0,
+                },
+            },
+            "control": {
+                "_target_": "pykmclib.KMCControlParameters",
+                "number_of_steps": 40,
+                "dump_interval": 20,
+                "analysis_interval": 1,
+                "seed": 9,
+            },
+            "trajectory": {"filename": "sub/traj.xyz", "type": "xyz"},
+            "analysis": [
+                {
+                    "_target_": "pykmclib.TimeAveragedComposition",
+                    "time_interval": 0.5,
+                }
+            ],
+            "breakers": [],
+            "quiet": True,
+        }
+    )
+
+    model = run(cfg, tmp_path / "out")
+    assert model.steps_executed == 40
+    assert (
+        (tmp_path / "out" / "sub" / "traj.xyz")
+        .read_text(encoding="utf-8")
+        .strip()
+    )
+    assert (
+        tmp_path / "out" / "analysis_0_TimeAveragedComposition.txt"
+    ).is_file()
 
 
 def test_missing_hydra_is_reported(tmp_path):
@@ -98,9 +227,28 @@ def test_packaged_example_runs(tmp_path):
         .splitlines()
     )
     assert "MSD_x" in msd_lines[0]
-    # Regression test: t_max=50.0 populates dozens of valid MSD bins (the old
-    # t_max=2500.0 default left 98/100 bins empty).
     assert len(msd_lines) > 50
+
+
+def test_module_entrypoint_python_m_pykmclib_cli(tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pykmclib.cli",
+            "model=diffusion1d",
+            "control.number_of_steps=20",
+            "control.dump_interval=20",
+            "control.seed=1",
+            "quiet=true",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(run_directories(tmp_path)) == 1
 
 
 def test_null_analysis_and_parameterized_rate_calculator_from_cwd(tmp_path):
@@ -158,7 +306,6 @@ quiet: true
         encoding="utf-8",
     )
 
-    # Strip "" before invoking main() to mimic an installed console script.
     result = pykmclib(
         "--config-dir",
         "conf",

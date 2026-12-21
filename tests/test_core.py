@@ -1,14 +1,15 @@
-"""Tests for the typed subclass layer in ``pykmclib.core``."""
+"""Tests for the typed subclass layers in ``core``, ``analysis``, ``plugins``, and ``io``."""
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 
 import numpy as np
 import pytest
 
-import pykmclib
+import pykmclib.core
 from pykmclib import (
     Composition,
     Error,
@@ -18,10 +19,13 @@ from pykmclib import (
     KMCBreakerPlugin,
     KMCBucketProcess,
     KMCConfiguration,
+    KMCConfigurationFromScript,
     KMCControlParameters,
     KMCInteractions,
+    KMCInteractionsFromScript,
     KMCLattice,
     KMCLatticeModel,
+    KMCLatticeModelFromScript,
     KMCLocalConfiguration,
     KMCProcess,
     KMCRateCalculatorPlugin,
@@ -121,7 +125,6 @@ def test_error_identity_matches_upstream():
 
 
 def test_unit_cell_and_lattice_ergonomics():
-    # Integer inputs are coerced safely to float.
     cell = KMCUnitCell(
         cell_vectors=[[2, 0, 0], [0, 3, 0], [0, 0, 4]],
         basis_points=[[0, 0, 0]],
@@ -148,10 +151,10 @@ def test_unit_cell_and_lattice_ergonomics():
         )
 
 
-def test_configuration_from_uniform_and_counts():
+def test_configuration_from_uniform_ndarray_and_type_indices():
     cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
     lattice = KMCLattice(
-        unit_cell=cell, repetitions=(4, 1, 1), periodic=(True, False, False)
+        unit_cell=cell, repetitions=(2, 2, 1), periodic=(True, True, False)
     )
     cfg = KMCConfiguration.from_uniform(
         lattice=lattice,
@@ -166,10 +169,104 @@ def test_configuration_from_uniform_and_counts():
         "A": pytest.approx(0.75),
         "B": pytest.approx(0.25),
     }
+    assert cfg.types() == ["A", "B", "A", "A"]
+    assert cfg.type_names()[cfg.species_index("A")] == "A"
+    assert cfg.type_names()[cfg.species_index("B")] == "B"
+
+    idx = cfg.type_indices()
+    assert idx.dtype == np.int32
+    assert idx.tolist() == [
+        cfg.species_index("A"),
+        cfg.species_index("B"),
+        cfg.species_index("A"),
+        cfg.species_index("A"),
+    ]
+    assert cfg.type_indices(reshape=True).shape == (2, 2, 1, 1)
+    assert cfg.types_grid().shape == (2, 2, 1, 1)
+    assert cfg.types_grid()[0, 1, 0, 0] == "B"
     assert "KMCConfiguration" in repr(cfg)
 
+    # Accepts 2D NumPy string arrays directly.
+    grid_input = np.array([["A", "B"], ["A", "A"]])
+    cfg_np = KMCConfiguration(
+        lattice=lattice, types=grid_input, possible_types=("A", "B")
+    )
+    assert cfg_np.types() == ["A", "B", "A", "A"]
+
+    with pytest.raises(KeyError):
+        cfg.species_index("UNKNOWN")
+    with pytest.raises(KeyError):
+        cfg.species_index("*")
     with pytest.raises(ValueError, match="outside the range"):
         KMCConfiguration.from_uniform(lattice, "A", overrides={9: "B"})
+
+    local = KMCLocalConfiguration(
+        coordinates=[[0, 0, 0], [1, 0, 0]], types=["A", "B"], center=0
+    )
+    assert len(local) == 2
+    assert "KMCLocalConfiguration" in repr(local)
+
+    # Bucket configurations reject single-occupancy array queries cleanly.
+    bucket_cfg = KMCConfiguration(
+        lattice=lattice,
+        types=[[(2, "A")], [(1, "A")], [(1, "B")], [(2, "B")]],
+        possible_types=["A", "B"],
+    )
+    assert len(bucket_cfg.types()) == 4
+    with pytest.raises(ValueError, match="single-occupancy"):
+        bucket_cfg.type_indices()
+    with pytest.raises(ValueError, match="single-occupancy"):
+        bucket_cfg.types_grid()
+
+    # Guard against upstream C++ segfault on empty bucket entries.
+    empty_bucket_cfg = KMCConfiguration(
+        lattice=lattice,
+        types=[[(2, "A")], [(1, "A")], [(0, "A")], [(1, "B")]],
+        possible_types=["A", "B"],
+    )
+    with pytest.raises(ValueError, match="at least one species"):
+        empty_bucket_cfg.types()
+
+
+def test_process_factories_and_bucket_process():
+    hop = KMCProcess.hop([1, 0, 0], "A", "V", rate_constant=2)
+    assert hop.elementsBefore() == ["A", "V"]
+    assert hop.elementsAfter() == ["V", "A"]
+    assert hop.rateConstant() == pytest.approx(2.0)
+    assert hop.moveVectors() == [(0, [1.0, 0.0, 0.0]), (1, [-1.0, 0.0, 0.0])]
+
+    hop_untracked = KMCProcess.hop([0, 1, 0], "A", "V", track_move=False)
+    assert hop_untracked.elementsBefore() == ["A", "V"]
+
+    site_rxn = KMCProcess.site_reaction("E", "CO", rate_constant=3)
+    assert site_rxn.elementsBefore() == ["E"]
+    assert site_rxn.elementsAfter() == ["CO"]
+    assert site_rxn.rateConstant() == pytest.approx(3.0)
+
+    pair_rxn = KMCProcess.pair_reaction(
+        [1, 0, 0], ("CO", "O"), ("E", "E"), rate_constant=5
+    )
+    assert pair_rxn.elementsBefore() == ["CO", "O"]
+    assert pair_rxn.elementsAfter() == ["E", "E"]
+
+    with pytest.raises(ValueError, match="non-zero"):
+        KMCProcess.hop([0, 0, 0], "A", "V")
+    with pytest.raises(ValueError, match="3-element"):
+        KMCProcess.hop([1, 0], "A", "V")
+    with pytest.raises(TypeError, match="real numbers"):
+        KMCProcess.hop([True, 0, 0], "A", "V")  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="2-element"):
+        KMCProcess.pair_reaction([1, 0, 0], ["A"], ["B"])
+
+    bproc = KMCBucketProcess(
+        coordinates=[[0, 0, 0], [1, 0, 0]],
+        minimum_match=[[(1, "A")], [(0, "A")]],
+        update=[[(-1, "A")], [(1, "A")]],
+        basis_sites=[0],
+        rate_constant=2,
+    )
+    assert "KMCBucketProcess" in repr(bproc)
+    assert bproc.rateConstant() == pytest.approx(2.0)
 
 
 def test_process_interactions_control_and_model(tmp_path, capsys):
@@ -179,10 +276,12 @@ def test_process_interactions_control_and_model(tmp_path, capsys):
     )
     cfg = KMCConfiguration.from_uniform(lattice, "E", possible_types=["E", "A"])
     processes = [
-        KMCProcess([[0, 0, 0]], ["E"], ["A"], basis_sites=[0], rate_constant=1),
-        KMCProcess([[0, 0, 0]], ["A"], ["E"], basis_sites=[0], rate_constant=4),
+        KMCProcess.site_reaction("E", "A", rate_constant=1),
+        KMCProcess.site_reaction("A", "E", rate_constant=4),
     ]
     assert "KMCProcess" in repr(processes[0])
+
+    seen_ndarray: list[bool] = []
 
     class ScaleCalc(KMCRateCalculatorPlugin):
         factor = 1.0
@@ -196,6 +295,9 @@ def test_process_interactions_control_and_model(tmp_path, capsys):
             process_number,
             global_coordinate,
         ):
+            seen_ndarray.append(
+                isinstance(coords, np.ndarray) and coords.ndim == 2
+            )
             return rate_constant * self.factor
 
     configured = ScaleCalc.configured(factor=2.0)
@@ -205,7 +307,6 @@ def test_process_interactions_control_and_model(tmp_path, capsys):
     assert len(interactions) == 2
     assert "KMCInteractions" in repr(interactions)
 
-    # Also supports passing **params directly to setRateCalculator.
     interactions2 = KMCInteractions(processes=processes)
     interactions2.setRateCalculator(ScaleCalc, factor=3.0)
 
@@ -231,13 +332,29 @@ def test_process_interactions_control_and_model(tmp_path, capsys):
 
     model = KMCLatticeModel(configuration=cfg, interactions=interactions)
     assert model.simulation_time == 0.0
+    assert model.steps_executed == 0
     assert simulation_time(model) == 0.0
+    assert model.available_sites == 16
+    assert model.total_rate == pytest.approx(32.0)
     assert model.configuration is cfg
     assert model.interactions is interactions
 
+    # Interactive step() advances simulation_time and steps_executed.
+    t_after_step = model.step(5)
+    assert t_after_step > 0.0
+    assert model.steps_executed == 5
+    assert model.step(0) == t_after_step
+    with pytest.raises(TypeError):
+        model.step(True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        model.step(-1)
+
+    # Shorthand run(steps=..., seed=...) works without KMCControlParameters.
     traj = tmp_path / "nested" / "traj.xyz"
     model.run(
-        KMCControlParameters(number_of_steps=100, dump_interval=50, seed=7),
+        steps=100,
+        dump_interval=50,
+        seed=7,
         trajectory_filename=traj,
         trajectory_type="xyz",
         analysis=[],
@@ -245,13 +362,100 @@ def test_process_interactions_control_and_model(tmp_path, capsys):
         quiet=True,
     )
     assert capsys.readouterr().out == ""
-    assert model.simulation_time > 0.0
+    assert model.steps_executed == 105
+    assert model.simulation_time > t_after_step
     assert simulation_time(model) == model.simulation_time
     assert traj.read_text(encoding="utf-8").strip()
+    assert seen_ndarray and all(seen_ndarray)
+
+    # Passing both control_parameters and shorthand kwargs raises Error.
+    with pytest.raises(Error):
+        model.run(params, steps=10, quiet=True)
+
+    # Equidistant dump_time_interval path works and tracks steps_executed.
+    traj_eq = tmp_path / "equidistant.py"
+    model.run(params, trajectory_filename=traj_eq, quiet=True)
+    assert model.steps_executed == 155
+    assert traj_eq.read_text(encoding="utf-8").strip()
+
+
+def test_cpp_batched_run_matches_upstream_core_bit_for_bit():
+    def build_diffusion(core_only: bool):
+        u = _CoreKMCUnitCell if core_only else KMCUnitCell
+        la = _CoreKMCLattice if core_only else KMCLattice
+        cf = _CoreKMCConfiguration if core_only else KMCConfiguration
+        pr = _CoreKMCProcess if core_only else KMCProcess
+        it = _CoreKMCInteractions if core_only else KMCInteractions
+        mo = _CoreKMCLatticeModel if core_only else KMCLatticeModel
+
+        cell = u(
+            cell_vectors=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            basis_points=[[0.0, 0.0, 0.0]],
+        )
+        lat = la(
+            unit_cell=cell,
+            repetitions=(20, 1, 1),
+            periodic=(True, False, False),
+        )
+        types = ["V"] * 20
+        types[10] = "A"
+        cfg = cf(lattice=lat, types=types, possible_types=["A", "V"])
+        procs = [
+            pr(
+                coordinates=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                elements_before=["A", "V"],
+                elements_after=["V", "A"],
+                move_vectors=[(0, [1.0, 0.0, 0.0]), (1, [-1.0, 0.0, 0.0])],
+                basis_sites=[0],
+                rate_constant=1.2,
+            ),
+            pr(
+                coordinates=[[0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]],
+                elements_before=["A", "V"],
+                elements_after=["V", "A"],
+                move_vectors=[(0, [-1.0, 0.0, 0.0]), (1, [1.0, 0.0, 0.0])],
+                basis_sites=[0],
+                rate_constant=0.8,
+            ),
+        ]
+        inter = it(processes=procs, implicit_wildcards=True)
+        return mo(configuration=cfg, interactions=inter), cfg
+
+    m_ref, c_ref = build_diffusion(core_only=True)
+    msd_ref = _CoreOnTheFlyMSD(
+        history_steps=30, n_bins=25, t_max=15.0, track_type="A"
+    )
+    ctrl_ref = _CoreKMCControlParameters(
+        number_of_steps=2_000,
+        dump_interval=500,
+        analysis_interval=1,
+        seed=31415,
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        m_ref.run(ctrl_ref, analysis=[msd_ref])
+
+    m_new, c_new = build_diffusion(core_only=False)
+    assert isinstance(m_new, KMCLatticeModel)
+    assert isinstance(c_new, KMCConfiguration)
+    msd_new = OnTheFlyMSD(
+        history_steps=30, n_bins=25, t_max=15.0, track_type="A"
+    )
+    ctrl_new = KMCControlParameters(
+        number_of_steps=2_000,
+        dump_interval=500,
+        analysis_interval=1,
+        seed=31415,
+    )
+    m_new.run(ctrl_new, analysis=[msd_new], quiet=True)
+
+    assert m_new.simulation_time == simulation_time(m_ref)
+    assert c_new.types() == c_ref.types()
+    assert np.array_equal(msd_new.results(), msd_ref.results())
+    assert np.array_equal(msd_new.stdDev(), msd_ref.stdDev())
+    assert m_new.steps_executed == 2_000
 
 
 def test_time_averaged_composition_event_counter_and_time_limit_breaker():
-    # Langmuir adsorption/desorption with K = k_ads / k_des = 0.25 -> exact theta = 0.20.
     cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
     lattice = KMCLattice(
         unit_cell=cell, repetitions=(10, 10, 1), periodic=(True, True, False)
@@ -259,12 +463,8 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     cfg = KMCConfiguration.from_uniform(lattice, "E", possible_types=["E", "A"])
     interactions = KMCInteractions(
         processes=[
-            KMCProcess(
-                [[0, 0, 0]], ["E"], ["A"], basis_sites=[0], rate_constant=0.25
-            ),
-            KMCProcess(
-                [[0, 0, 0]], ["A"], ["E"], basis_sites=[0], rate_constant=1.0
-            ),
+            KMCProcess.site_reaction("E", "A", rate_constant=0.25),
+            KMCProcess.site_reaction("A", "E", rate_constant=1.0),
         ]
     )
     model = KMCLatticeModel(configuration=cfg, interactions=interactions)
@@ -274,12 +474,10 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     breaker = TimeLimitBreaker(max_time=120.0, interval=10)
 
     model.run(
-        KMCControlParameters(
-            number_of_steps=200_000,
-            dump_interval=200_000,
-            analysis_interval=1,
-            seed=11,
-        ),
+        steps=200_000,
+        dump_interval=200_000,
+        analysis_interval=1,
+        seed=11,
         analysis=[comp, counter],
         breakers=[breaker],
         quiet=True,
@@ -288,6 +486,7 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     assert breaker.triggered is True
     assert breaker.stop_time is not None
     assert breaker.stop_time >= 120.0
+    assert breaker.stop_step == model.steps_executed
     assert comp.n_blocks >= 20
     mean_cov = comp.mean_coverages(skip_blocks=1)
     sems = comp.std_errors(skip_blocks=1)
@@ -297,7 +496,6 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     assert len(comp.block_coverages("A")) == comp.n_blocks
     assert len(comp.times()) == comp.n_blocks
 
-    # Adsorption TOF in equilibrium = k_ads * theta_E = 0.25 * 0.80 = 0.20.
     assert counter.count > 0
     assert counter.per_process == {0: counter.count}
     assert counter.tof() == pytest.approx(0.20, abs=0.02)
@@ -311,11 +509,51 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     assert "tof" in buf_cnt.getvalue()
 
 
+def test_io_script_loaders_accept_path_objects(tmp_path):
+    cfg_file = tmp_path / "cfg.py"
+    cfg_file.write_text(
+        """\
+from pykmclib import KMCConfiguration, KMCLattice, KMCUnitCell
+cell = KMCUnitCell([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [[0.0, 0.0, 0.0]])
+lat = KMCLattice(cell, (2, 1, 1), (True, False, False))
+configuration = KMCConfiguration(lat, ["A", "B"], ["A", "B"])
+""",
+        encoding="utf-8",
+    )
+    inter_file = tmp_path / "inter.py"
+    inter_file.write_text(
+        """\
+from pykmclib import KMCInteractions, KMCProcess
+interactions = KMCInteractions([
+    KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+])
+""",
+        encoding="utf-8",
+    )
+    model_file = tmp_path / "model.py"
+    model_file.write_text(
+        cfg_file.read_text(encoding="utf-8")
+        + inter_file.read_text(encoding="utf-8")
+        + "from pykmclib import KMCLatticeModel\n"
+        + "model = KMCLatticeModel(configuration, interactions)\n",
+        encoding="utf-8",
+    )
+
+    loaded_cfg = KMCConfigurationFromScript(cfg_file)
+    loaded_inter = KMCInteractionsFromScript(inter_file)
+    loaded_model = KMCLatticeModelFromScript(model_file)
+    assert len(loaded_cfg.sites()) == 2
+    assert len(loaded_inter) == 1
+    assert loaded_model.simulation_time == 0.0
+
+
 def test_plugin_input_validation_and_suppress_output(capsys):
     with pytest.raises(Error):
         TimeAveragedComposition(time_interval=0.0)
     with pytest.raises(Error):
         TimeAveragedComposition(time_interval=True)  # type: ignore[arg-type]
+    with pytest.raises(Error, match="setup"):
+        TimeAveragedComposition().registerStep(1, 0.1, None)
     with pytest.raises(Error):
         EventCounter([])
     with pytest.raises(Error):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import re
 
 import pytest
@@ -24,15 +25,31 @@ def test_version_matches_the_installed_metadata():
 
 
 def test_backend_extension_is_importable():
-    from pykmclib.Backend import Backend
+    from pykmclib.core.backend import Backend
 
     assert callable(Backend.MPICommons.isMaster)
     assert Backend.MPICommons.isMaster() is True
     assert callable(Backend.MPICommons.barrier)
 
 
+def test_functional_subpackages_are_importable_without_cycles():
+    for module_name in (
+        "pykmclib.core",
+        "pykmclib.core.backend",
+        "pykmclib.analysis",
+        "pykmclib.plugins",
+        "pykmclib.io",
+        "pykmclib.cli",
+    ):
+        module = importlib.import_module(module_name)
+        assert module is not None
+
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("pykmclib.Backend")
+
+
 def test_builtin_cpp_rate_calculators_are_registered():
-    from pykmclib.Backend import Custom
+    from pykmclib.core.backend import Custom
 
     names = {name for name in dir(Custom) if name.endswith("Calculator")}
     assert {"BucketsTestCalculator", "IsingTestCalculator"} <= names
@@ -67,7 +84,7 @@ def test_public_api_is_exported():
 def test_license_metadata_is_gpl_3_0_only():
     from importlib.metadata import metadata
 
-    from pykmclib.Backend import _backend
+    from pykmclib.core.backend import _backend
 
     meta = metadata("pykmclib")
     license_expr = meta.get("License-Expression") or meta.get("License") or ""
@@ -79,7 +96,7 @@ def test_license_metadata_is_gpl_3_0_only():
 
 @pytest.mark.parametrize("rng_name", ["MT", "MINSTD", "RANLUX24", "RANLUX48"])
 def test_rng_types_are_exposed_and_accepted(rng_name):
-    from pykmclib.Backend import Backend
+    from pykmclib.core.backend import Backend
 
     assert isinstance(getattr(Backend, rng_name), int)
     assert Backend.setRngType(getattr(Backend, rng_name))
@@ -87,7 +104,7 @@ def test_rng_types_are_exposed_and_accepted(rng_name):
 
 def test_device_rng_is_available():
     """std::random_device is backed by a real entropy source on every supported platform."""
-    from pykmclib.Backend import Backend
+    from pykmclib.core.backend import Backend
 
     try:
         assert Backend.setRngType(Backend.DEVICE) is True
@@ -100,4 +117,4 @@ def test_type_information_is_shipped():
 
     package = files("pykmclib")
     assert package.joinpath("py.typed").is_file()
-    assert package.joinpath("Backend", "_backend.pyi").is_file()
+    assert package.joinpath("core", "backend", "_backend.pyi").is_file()

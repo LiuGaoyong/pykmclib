@@ -250,7 +250,7 @@ def simulate(y, size=40, steps=100_000, seed=1):
     blocks = np.array(composition.data())
     if len(blocks) == 0:
         blocks = np.array([configuration.particlesPerType()], dtype=float)
-    type_names = list(configuration._backend().typeNames())
+    type_names = list(configuration.type_names())
     co_col = type_names.index("CO")
     o_col = type_names.index("O")
     return {

@@ -10,7 +10,7 @@
 
 import sys
 
-from pykmclib.Backend.Backend import MPICommons
+from pykmclib.core.backend.Backend import MPICommons
 
 
 def prettyPrint(msg, output=None):

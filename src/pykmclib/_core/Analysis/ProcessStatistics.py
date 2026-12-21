@@ -15,7 +15,7 @@ from pykmclib._core.PluginInterfaces.KMCAnalysisPlugin import KMCAnalysisPlugin
 from pykmclib._core.Utilities.CheckUtilities import checkSequenceOfPositiveIntegers
 from pykmclib._core.Utilities.CheckUtilities import checkPositiveFloat
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend.Backend import MPICommons
+from pykmclib.core.backend.Backend import MPICommons
 
 class ProcessStatistics(KMCAnalysisPlugin):
     """ Class for collecting process statistics during a run. """

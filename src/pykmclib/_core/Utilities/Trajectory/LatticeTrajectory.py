@@ -12,7 +12,7 @@ import sys
 import time
 
 
-from pykmclib.Backend.Backend import MPICommons
+from pykmclib.core.backend.Backend import MPICommons
 from pykmclib._core.Utilities.Trajectory.Trajectory import Trajectory
 from pykmclib._core.Utilities.ConversionUtilities import toShortBucketsFormat
 

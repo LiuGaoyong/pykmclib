@@ -14,7 +14,7 @@ import numpy
 from pykmclib._core.PluginInterfaces.KMCAnalysisPlugin import KMCAnalysisPlugin
 
 from pykmclib._core.Utilities.CheckUtilities import checkPositiveFloat
-from pykmclib.Backend.Backend import MPICommons
+from pykmclib.core.backend.Backend import MPICommons
 
 class Composition(KMCAnalysisPlugin):
     """ Class for collecting composition statistics during a run. """

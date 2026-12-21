@@ -13,7 +13,7 @@ from pykmclib._core.CoreComponents.KMCBaseProcess import KMCBaseProcess
 from pykmclib._core.CoreComponents.KMCLocalConfiguration import KMCLocalConfiguration
 from pykmclib._core.Utilities.CheckUtilities import checkAndNormaliseBucketEntry
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 class KMCBucketProcess(KMCBaseProcess):
     """

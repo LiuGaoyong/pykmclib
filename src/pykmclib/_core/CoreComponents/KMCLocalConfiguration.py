@@ -19,7 +19,7 @@ from pykmclib._core.Utilities.CoordinateUtilities import centerCoordinates
 from pykmclib._core.Utilities.ConversionUtilities import numpy2DArrayToStdVectorStdVectorDouble
 from pykmclib._core.Utilities.ConversionUtilities import bucketListToStdVectorStdVectorString
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 class KMCLocalConfiguration(object):
     """

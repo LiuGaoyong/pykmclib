@@ -8,7 +8,7 @@
 #
 
 
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 from pykmclib._core.CoreComponents.KMCConfiguration import KMCConfiguration
 from pykmclib._core.CoreComponents.KMCInteractions import KMCInteractions
@@ -20,7 +20,7 @@ from pykmclib._core.Utilities.Trajectory.LatticeTrajectory import LatticeTraject
 from pykmclib._core.Utilities.Trajectory.XYZTrajectory import XYZTrajectory
 from pykmclib._core.Utilities.PrintUtilities import prettyPrint
 from pykmclib._core.Utilities.CheckUtilities import checkSequenceOf
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 class KMCLatticeModel(object):
     """

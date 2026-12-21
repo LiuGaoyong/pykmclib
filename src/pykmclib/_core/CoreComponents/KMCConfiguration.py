@@ -18,7 +18,7 @@ from pykmclib._core.Utilities.ConversionUtilities import stdVectorCoordinateToNu
 from pykmclib._core.Utilities.ConversionUtilities import bucketListToStdVectorStdVectorString
 
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 
 class KMCConfiguration(object):
     """

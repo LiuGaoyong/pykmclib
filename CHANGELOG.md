@@ -3,21 +3,27 @@
 All notable releases of `pykmclib` are linked to their corresponding
 [PyPI release history](https://pypi.org/project/pykmclib/#history).
 
-## [0.0.2] - Unreleased
+## [0.1.0] - Unreleased
 
 ### Breaking changes
 
-- **Upstream front-end isolation (`src/pykmclib/_core/`)**: the five
-  upstream-derived Python subpackages (`Analysis`, `CoreComponents`,
-  `Exceptions`, `PluginInterfaces`, `Utilities`) moved into
-  `src/pykmclib/_core/`, which is kept mechanically synchronized with
-  `third_party/KMCLib/python/src/KMCLib/` by `scripts/gen_python_layer.py`.
-  The documented top-level public API (`from pykmclib import ...`) and
-  `pykmclib.Backend` remain fully compatible and now export the typed
-  `pykmclib.core` subclasses. Code that imported internal upstream paths
-  directly (such as `from pykmclib.Exceptions.Error import Error`) should
-  import from top-level `pykmclib` (`from pykmclib import Error`) or from
-  `pykmclib._core.*`.
+- **Functional package reorganization (`core/backend/`, `_core/`, `analysis/`,
+  `plugins/`, `io/`, `cli/`)**:
+  - Moved `src/pykmclib/Backend/` into `src/pykmclib/core/backend/` and removed
+    the legacy `pykmclib.Backend` top-level package; callers that imported the
+    internal bridge should use `pykmclib.core.backend` (or top-level
+    `from pykmclib import MPICommons`).
+  - Moved the five upstream-derived Python subpackages (`Analysis`,
+    `CoreComponents`, `Exceptions`, `PluginInterfaces`, `Utilities`) into
+    `src/pykmclib/_core/`, kept mechanically synchronized with
+    `third_party/KMCLib/python/src/KMCLib/` by `scripts/gen_python_layer.py`.
+  - Split custom layers into orthogonal functional subpackages
+    (`pykmclib.core`, `pykmclib.analysis`, `pykmclib.plugins`, `pykmclib.io`,
+    and `pykmclib.cli` absorbing `cli.py` + `conf/`), with PEP 562 lazy
+    exports in `pykmclib.core.__init__` to eliminate circular imports.
+  - The documented top-level public API (`from pykmclib import ...`), the
+    `pykmclib` CLI entry point, `python -m pykmclib.cli`, and YAML
+    `pykmclib.cli.site_types` remain 100% compatible.
 - **License SPDX alignment (`GPL-3.0-only`)**: corrected the package license
   declaration from `GPL-3.0-or-later` to `GPL-3.0-only` across
   `pyproject.toml`, `src/pykmclib/__init__.py`, `cxx/bindings/module.cpp`,
@@ -27,19 +33,21 @@ All notable releases of `pykmclib` are linked to their corresponding
 
 ### Added
 
-- **Typed `pykmclib.core` subclass layer** (`src/pykmclib/core/`): every
-  simulation, analysis, and plugin class (`KMCUnitCell`, `KMCLattice`,
-  `KMCLocalConfiguration`, `KMCConfiguration`, `KMCBaseProcess`, `KMCProcess`,
-  `KMCBucketProcess`, `KMCInteractions`, `KMCControlParameters`,
-  `KMCLatticeModel`, `KMCRateCalculatorPlugin`, `KMCAnalysisPlugin`,
-  `KMCBreakerPlugin`, `OnTheFlyMSD`, `Composition`, `ProcessStatistics`,
-  `TimeStepDistribution`) is now implemented as a typed subclass of its
-  corresponding `pykmclib._core` class, adding:
-  - `KMCLatticeModel.simulation_time`, `.configuration`, `.interactions`,
-    `run(..., quiet=True)`, `pathlib.Path` trajectory paths, and empty-list
-    tolerance for `analysis` / `breakers`;
-  - `KMCConfiguration.from_uniform(...)`, `.type_counts()`, `.coverages()`,
-    `.n_sites`, `.species`, and `len(configuration)`;
+- **Typed subclass layers (`core/`, `analysis/`, `plugins/`, `io/`)**: every
+  simulation, analysis, and plugin class subclasses its corresponding
+  `pykmclib._core` class, adding:
+  - `KMCLatticeModel.simulation_time`, `.steps_executed`, `.available_sites`,
+    `.total_rate` (safe `0.0` on jammed lattices), `.configuration`,
+    `.interactions`, interactive `.step(n)`, shorthand
+    `run(steps=..., seed=..., dump_interval=..., analysis_interval=...)`,
+    `quiet=True`, `pathlib.Path` trajectory support, and empty-list tolerance
+    for `analysis` / `breakers`;
+  - `KMCConfiguration.from_uniform(...)`, NumPy string `ndarray` input support,
+    `.type_counts()`, `.coverages()`, `.type_names()`, `.species_index()`,
+    `.type_indices(reshape=False)`, `.types_grid()`, `.n_sites`, `.species`,
+    and `len(configuration)`;
+  - `KMCProcess.hop(...)`, `KMCProcess.site_reaction(...)`, and
+    `KMCProcess.pair_reaction(...)` factory classmethods;
   - `KMCUnitCell` / `KMCLattice` properties (`cell_vectors`, `basis_points`,
     `n_basis`, `volume`, `n_sites`, `shape`, `global_index`, `len(lattice)`);
   - `KMCInteractions(..., rate_calculator=...)`, parameterized
@@ -51,22 +59,48 @@ All notable releases of `pykmclib` are linked to their corresponding
     residence-time-weighted block averages and standard errors), `EventCounter`
     (process counts and turnover frequency), `TimeLimitBreaker`,
     `suppress_output()`, `simulation_time()`, and top-level `Error` export.
+- **Zero-upstream-edit C++ & Python performance optimizations** (all verified
+  bit-for-bit identical against `pykmclib._core` in `benchmarks/bench_kmc.py`):
+  - C++ chunked stepping `LatticeModel.runSteps` and fused
+    `LatticeModel.runStepsWithMSD` in `cxx/bindings/latticemodel.cpp` (**1.22×**
+    faster bare loop, **1.35×** faster `OnTheFlyMSD` loop; GIL kept held for
+    upstream global RNG and Python callback safety);
+  - C++ single-pass `Configuration.siteTypes()` and contiguous `int32`
+    `Configuration.siteTypeIndices()` in `cxx/bindings/configuration.cpp`
+    (**10.5×** faster `config.types()`, **24.1×** faster `config.type_indices()`);
+  - C++ NumPy `Configuration` constructor overload (**2.65×** faster 27k-site
+    lattice + backend setup);
+  - zero-boxing `(N, 3)` `float64` NumPy array transfer via `std::memcpy` in
+    `cxx/bindings/ratecalculator.cpp` (**1.17×** faster uncached Python rate
+    callbacks);
+  - `_StdVector` fast paths avoiding `numbers.Integral` ABC checks and
+    immutable scalar `deepcopy`, plus zero-allocation list accumulation in
+    `TimeAveragedComposition` (**1.38×** faster total runtime).
+- **Bilingual MkDocs Material documentation & GitHub Pages CI**:
+  - Full English (`/`) and Simplified Chinese (`/zh/`) user guide, scientific
+    example walkthroughs, auto-generated `mkdocstrings` API reference, and
+    developer/release notes in `docs/` + `mkdocs.yml`.
+  - Added `.github/workflows/docs.yml` (triggered on GitHub Releases,
+    `workflow_call` from `wheels.yml`, and `workflow_dispatch`) to publish
+    bilingual docs automatically to `https://liugaoyong.github.io/pykmclib/`,
+    plus a `docs` strict build check in `.github/workflows/ci.yml`.
+- **Benchmarks**: added `benchmarks/bench_kmc.py` and `benchmarks/README.md`.
 - **Hydra CLI usability**:
-  - `model.rate_calculator` now accepts parameterized mappings via `_class_` +
+  - `model.rate_calculator` accepts parameterized mappings via `_class_` +
     parameter keys (or `_target_` factories) in addition to dotted class paths
     and built-in C++ calculator names;
-  - the `pykmclib` console script now adds the working directory (`""`) to
-    `sys.path` automatically so local example models run with `pykmclib`
-    directly without `PYTHONPATH=.` or `python -m pykmclib.cli`;
+  - the `pykmclib` console script adds the working directory (`""`) to
+    `sys.path` automatically and supports `python -m pykmclib.cli`;
   - new `quiet: false` top-level Hydra config key and safe handling of
     `analysis: null` / `breakers: null`.
 - **Examples**: added `examples/co_induced_clustering/` (CO-induced Cu
   clustering on Cu(111), reduced from Xu et al., *Science* 380, 70 (2023)) and
   updated all seven examples and their READMEs.
 - **Bindings & containers**: `Coordinate.__len__` (returning 3), Python
-  negative indexing for `Coordinate` and `TypeBucket`, and pointer-safe
-  `MPI_COMM_WORLD` binding in `cxx/bindings/mpicommons.cpp` when
-  `-DKMC_ENABLE_MPI=ON`.
+  negative indexing for `Coordinate` and `TypeBucket`, empty-site validation on
+  `Configuration` construction (preventing an upstream C++ segfault on empty
+  bucket entries), and pointer-safe `MPI_COMM_WORLD` binding in
+  `cxx/bindings/mpicommons.cpp` when `-DKMC_ENABLE_MPI=ON`.
 - **Repository governance**: added `AGENTS.md` and `CHANGELOG.md`.
 
 ### Fixes
@@ -77,12 +111,10 @@ All notable releases of `pykmclib` are linked to their corresponding
   weights in `examples/diffusion_1d/diffusion_1d.py` to include the exact
   `+a^2` Palm-distribution intercept.
 - **`examples/diffusion_3d`**: eliminated a severe non-periodic boundary
-  vacancy trap at `x = 0` (where missing `x = -0.5` metal sites inside the
-  radius-1.0 match shell left zero matching processes and froze vacancies at
-  100% coverage) by padding `x = 0` with an inert reflecting wall layer `"W"`
-  and enforcing even `size >= 2`. Measured diffusion along `y` now matches
-  simple-cubic correlated tracer theory (`2 k a^2 (1 - c) f_SC(0.4)`) and
-  drift along `z` matches exact ASEP drift `(k_down - k_up) a (1 - c)`.
+  vacancy trap at `x = 0` by padding `x = 0` with an inert reflecting wall
+  layer `"W"` and enforcing even `size >= 2`. Measured diffusion along `y` now
+  matches simple-cubic correlated tracer theory (`2 k a^2 (1 - c) f_SC(0.4)`)
+  and drift along `z` matches exact ASEP drift `(k_down - k_up) a (1 - c)`.
 - **`examples/ising`**: fixed `SpinOrder` to compute unbiased
   residence-time-weighted equilibrium averages (`analysis_interval=1`) instead
   of step-averaged samples, and enabled CLI temperature sweeps via
@@ -92,18 +124,16 @@ All notable releases of `pykmclib` are linked to their corresponding
   19, and 21 (`CO_ON_ADATOM = -0.91 eV`, effective pair energies `-0.22`,
   `-0.17`, `-0.04 eV`), removing the zero-clamping detailed-balance violation
   so 100% of hop transitions satisfy exact detailed balance to machine
-  precision while reproducing bare-core, CO-decorated clusters; fixed Stage 1
-  clock handoff (`model.simulation_time`), dynamic species lookup, empty-size
-  guard, and cluster-bonding consistency.
-- **`examples/zgb` and `examples/ruo2_co_oxidation`**: removed hardcoded type
-  column indices and validated `0 < y < 1` in `zgb.py`; replaced the
-  independent-events Poisson-only error comment in `ruo2_co_oxidation.py` with
-  block-averaged TOF standard error estimation.
-- **Backend containers & CLI/scripts**: `_StdVector` now rejects `bool` and
-  negative sizes and narrows its `deepcopy` fallback exception; `cli.py`
-  writes analysis tables explicitly in UTF-8 and validates non-negative
-  `site_types` counts; `scripts/run_upstream_tests.py` cleans up temporary
-  working directories via `TemporaryDirectory`.
+  precision while reproducing bare-core, CO-decorated clusters.
+- **`examples/zgb` and `examples/ruo2_co_oxidation`**: replaced hardcoded type
+  column indices with `configuration.type_names()` and validated `0 < y < 1` in
+  `zgb.py`; replaced independent-events Poisson errors in `ruo2_co_oxidation.py`
+  with block-averaged TOF standard error estimation.
+- **Backend containers, runtime guards & CLI/scripts**: `_StdVector` rejects
+  `bool` and negative sizes; replaced production `assert` statements with
+  explicit `Error` / `TypeError` checks; `cli` writes analysis tables in UTF-8
+  and validates non-negative `site_types` counts; `scripts/run_upstream_tests.py`
+  cleans up temporary working directories via `TemporaryDirectory`.
 
 ### Packaging and tooling
 
@@ -111,11 +141,14 @@ All notable releases of `pykmclib` are linked to their corresponding
   (covering `src`, `scripts`, and `tests`, excluding `src/pykmclib/_core/` and
   `third_party/`), expanded Ruff lint rules (`E`, `F`, `W`, `I`, `UP`, `B`,
   `BLE`, `SIM`, `RUF`), and enabled pytest coverage reporting on Linux/3.12.
+- Updated `[project.optional-dependencies].docs` to the MkDocs Material +
+  `mkdocs-static-i18n` + `mkdocstrings[python]` stack (pinning `mkdocs<2.0`).
 - Updated GitHub Actions to `actions/checkout@v7`, `astral-sh/setup-uv@v7`,
   `actions/upload-artifact@v7`, `actions/download-artifact@v8`, minimal
   `permissions: contents: read`, real `git log --first-parent --no-merges`
   freeze enforcement on `third_party/KMCLib`, scoped `wheels.yml` push
-  triggers, and `workflow_call` gating of `publish` / `github_release` on CI.
+  triggers, and `workflow_call` gating of `publish` / `github_release` /
+  `deploy_docs`.
 
 ## [0.0.1] - 2026-11-17
 
@@ -131,5 +164,5 @@ Initial alpha release of `pykmclib` on PyPI and conda-forge:
   `py.typed`, generated `_backend.pyi` type stubs, and initial runnable
   examples.
 
-[0.0.2]: https://github.com/LiuGaoyong/pykmclib/compare/v0.0.1...HEAD
+[0.1.0]: https://github.com/LiuGaoyong/pykmclib/compare/v0.0.1...HEAD
 [0.0.1]: https://pypi.org/project/pykmclib/0.0.1/

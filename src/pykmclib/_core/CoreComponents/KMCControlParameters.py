@@ -8,7 +8,7 @@
 #
 
 from pykmclib._core.Utilities.CheckUtilities import checkPositiveInteger
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 from pykmclib._core.Exceptions.Error import Error
 
 class KMCControlParameters(object):

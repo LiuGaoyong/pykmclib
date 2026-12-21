@@ -41,6 +41,19 @@ jobs:
       - run: uv sync --all-groups --extra examples
       - run: uv run pyright
 
+  docs:
+    name: Docs (MkDocs strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --extra docs --no-install-project
+      - env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: uv run --no-sync mkdocs build --strict
+
   test:
     name: build + test (${{ matrix.os }}, cp${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -131,12 +144,12 @@ jobs:
         run: |
           direct=$(git log --first-parent --no-merges --oneline -- third_party/KMCLib)
           if [ -n "$direct" ]; then
-            echo "Direct edits found in third_party/KMCLib - see docs/upstream-notes.md"
+            echo "Direct edits found in third_party/KMCLib - see docs/en/developer/upstream-notes.md"
             echo "$direct"
             exit 1
           fi
           if [ -n "$(git status --porcelain third_party/KMCLib)" ]; then
-            echo "third_party/KMCLib has local modifications - see docs/upstream-notes.md"
+            echo "third_party/KMCLib has local modifications - see docs/en/developer/upstream-notes.md"
             git status --porcelain third_party/KMCLib
             exit 1
           fi

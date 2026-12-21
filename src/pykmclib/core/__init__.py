@@ -1,66 +1,71 @@
-"""Hand-written, typed core API of pykmclib.
+"""Hand-written, typed simulation kernel of pykmclib.
 
-Every simulation, analysis, and plugin class in this package subclasses the
-corresponding upstream mirror class in :mod:`pykmclib._core`, preserving full
-Liskov compatibility while adding modern Python ergonomics and type annotations.
+Every simulation class here subclasses its corresponding upstream mirror in
+:mod:`pykmclib._core`, preserving full Liskov compatibility while adding modern
+Python ergonomics, type annotations, and C++-backed fast paths.
+
+Exports are resolved lazily via PEP 562 ``__getattr__`` so importing
+:mod:`pykmclib.core.backend` from :mod:`pykmclib._core` never triggers circular
+imports.
 """
 
 from __future__ import annotations
 
-from .analysis import (
-    Composition,
-    OnTheFlyMSD,
-    ProcessStatistics,
-    TimeStepDistribution,
-)
-from .configuration import KMCConfiguration, KMCLocalConfiguration
-from .control import KMCControlParameters
-from .exceptions import Error
-from .interactions import KMCInteractions
-from .io import (
-    KMCConfigurationFromScript,
-    KMCInteractionsFromScript,
-    KMCLatticeModelFromScript,
-)
-from .lattice import KMCLattice, KMCUnitCell
-from .model import KMCLatticeModel, simulation_time, suppress_output
-from .plugins import (
-    EventCounter,
-    KMCAnalysisPlugin,
-    KMCBreakerPlugin,
-    KMCRateCalculatorPlugin,
-    TimeAveragedComposition,
-    TimeLimitBreaker,
-    configure_rate_calculator,
-)
-from .process import KMCBaseProcess, KMCBucketProcess, KMCProcess
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .configuration import KMCConfiguration, KMCLocalConfiguration
+    from .control import KMCControlParameters
+    from .exceptions import Error
+    from .interactions import KMCInteractions
+    from .lattice import KMCLattice, KMCUnitCell
+    from .model import KMCLatticeModel, simulation_time, suppress_output
+    from .process import KMCBaseProcess, KMCBucketProcess, KMCProcess
+
+_EXPORTS: dict[str, tuple[str, str]] = {
+    "Error": (".exceptions", "Error"),
+    "KMCBaseProcess": (".process", "KMCBaseProcess"),
+    "KMCBucketProcess": (".process", "KMCBucketProcess"),
+    "KMCConfiguration": (".configuration", "KMCConfiguration"),
+    "KMCControlParameters": (".control", "KMCControlParameters"),
+    "KMCInteractions": (".interactions", "KMCInteractions"),
+    "KMCLattice": (".lattice", "KMCLattice"),
+    "KMCLatticeModel": (".model", "KMCLatticeModel"),
+    "KMCLocalConfiguration": (".configuration", "KMCLocalConfiguration"),
+    "KMCProcess": (".process", "KMCProcess"),
+    "KMCUnitCell": (".lattice", "KMCUnitCell"),
+    "simulation_time": (".model", "simulation_time"),
+    "suppress_output": (".model", "suppress_output"),
+}
 
 __all__ = [
-    "Composition",
     "Error",
-    "EventCounter",
-    "KMCAnalysisPlugin",
     "KMCBaseProcess",
-    "KMCBreakerPlugin",
     "KMCBucketProcess",
     "KMCConfiguration",
-    "KMCConfigurationFromScript",
     "KMCControlParameters",
     "KMCInteractions",
-    "KMCInteractionsFromScript",
     "KMCLattice",
     "KMCLatticeModel",
-    "KMCLatticeModelFromScript",
     "KMCLocalConfiguration",
     "KMCProcess",
-    "KMCRateCalculatorPlugin",
     "KMCUnitCell",
-    "OnTheFlyMSD",
-    "ProcessStatistics",
-    "TimeAveragedComposition",
-    "TimeLimitBreaker",
-    "TimeStepDistribution",
-    "configure_rate_calculator",
     "simulation_time",
     "suppress_output",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    target = _EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = importlib.import_module(module_name, __name__)
+    value = getattr(module, attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

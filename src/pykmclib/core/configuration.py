@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import numpy as np
+
 from pykmclib._core.CoreComponents.KMCConfiguration import (
     KMCConfiguration as _CoreKMCConfiguration,
 )
@@ -16,6 +18,8 @@ from pykmclib._core.CoreComponents.KMCLocalConfiguration import (
 )
 
 from ._coercion import coerce_float_matrix
+from .backend import Backend as _Backend
+from .backend._backend import Configuration as _ExtConfiguration
 from .exceptions import Error
 
 __all__ = ["KMCConfiguration", "KMCLocalConfiguration"]
@@ -52,8 +56,10 @@ class KMCConfiguration(_CoreKMCConfiguration):
 
     Subclasses
     :class:`pykmclib._core.CoreComponents.KMCConfiguration.KMCConfiguration`,
-    adding :meth:`from_uniform`, :meth:`type_counts`, :meth:`coverages`,
-    ``len(configuration)``, and Pythonic inspection properties.
+    adding :meth:`from_uniform`, :meth:`type_names`, :meth:`type_indices`,
+    :meth:`types_grid`, :meth:`species_index`, :meth:`type_counts`,
+    :meth:`coverages`, ``np.ndarray`` string input support, C++ fast paths for
+    :meth:`types` and backend construction, and ``len(configuration)``.
     """
 
     def __init__(
@@ -63,6 +69,9 @@ class KMCConfiguration(_CoreKMCConfiguration):
         possible_types: Sequence[str] | None = None,
         default_type: str | None = None,
     ) -> None:
+        resolved_types = types
+        if isinstance(types, np.ndarray) and types.dtype.kind in ("U", "S"):
+            resolved_types = [str(item) for item in types.ravel().tolist()]
         resolved_possible = (
             list(possible_types)
             if isinstance(possible_types, tuple)
@@ -70,9 +79,12 @@ class KMCConfiguration(_CoreKMCConfiguration):
         )
         super().__init__(
             lattice=lattice,
-            types=types,
+            types=resolved_types,
             possible_types=resolved_possible,
             default_type=default_type,
+        )
+        self._use_buckets = bool(
+            getattr(self, "_KMCConfiguration__use_buckets", False)
         )
 
     @classmethod
@@ -113,6 +125,37 @@ class KMCConfiguration(_CoreKMCConfiguration):
             else None,
         )
 
+    def _backend(self) -> Any:
+        cached = getattr(self, "_KMCConfiguration__backend", None)
+        if cached is not None:
+            return cached
+        if self._use_buckets:
+            return super()._backend()
+        raw_types = getattr(self, "_KMCConfiguration__types", None)
+        if not isinstance(raw_types, list) or not all(
+            isinstance(item, str) for item in raw_types
+        ):
+            return super()._backend()
+        coords = np.ascontiguousarray(self.sites(), dtype=np.float64)
+        backend = _Backend.Configuration(
+            coords,
+            raw_types,
+            dict(self.possibleTypes()),
+        )
+        setattr(self, "_KMCConfiguration__backend", backend)  # noqa: B010
+        return backend
+
+    def types(self) -> list[Any]:
+        """Return the current site species from the C++ backend."""
+        cpp_config = self._backend()
+        if isinstance(cpp_config, _ExtConfiguration):
+            result: list[Any] = _ExtConfiguration.siteTypes(
+                cpp_config, not self._use_buckets
+            )
+            setattr(self, "_KMCConfiguration__types", result)  # noqa: B010
+            return result
+        return super().types()
+
     @property
     def n_sites(self) -> int:
         """Total number of lattice sites in this configuration."""
@@ -123,10 +166,62 @@ class KMCConfiguration(_CoreKMCConfiguration):
         """Possible species names registered on this configuration (excluding ``'*'``)."""
         return tuple(str(name) for name in self.possibleTypes() if name != "*")
 
+    def type_names(self) -> tuple[str, ...]:
+        """Return backend species names ordered by their integer type index."""
+        cpp_config = self._backend()
+        names = (
+            _ExtConfiguration.typeNames(cpp_config)
+            if isinstance(cpp_config, _ExtConfiguration)
+            else cpp_config.typeNames()
+        )
+        return tuple(str(name) for name in names)
+
+    def species_index(self, species: str) -> int:
+        """Return the integer type index corresponding to ``species``.
+
+        Matches the values returned by :meth:`type_indices`.
+        """
+        possible = self.possibleTypes()
+        if species == "*" or species not in possible:
+            raise KeyError(f"Unknown species {species!r}")
+        return int(possible[species])
+
+    def type_indices(self, *, reshape: bool = False) -> np.ndarray:
+        """Return a contiguous ``int32`` NumPy array of species indices per site.
+
+        :param reshape: When ``True``, reshape to ``(na, nb, nc, n_basis)``.
+        :returns: 1D (or 4D) ``np.int32`` array whose integer codes match
+            :meth:`species_index` and :meth:`type_names`.
+        """
+        cpp_config = self._backend()
+        indices = _ExtConfiguration.siteTypeIndices(cpp_config)
+        if reshape:
+            na, nb, nc = self.cellRepetitions()
+            n_basis = len(self.lattice().basis())
+            return indices.reshape((int(na), int(nb), int(nc), n_basis))
+        return indices
+
+    def types_grid(self) -> np.ndarray:
+        """Return single-occupancy site species reshaped to ``(na, nb, nc, n_basis)``."""
+        if self._use_buckets:
+            raise ValueError(
+                "types_grid() requires single-occupancy configurations"
+            )
+        na, nb, nc = self.cellRepetitions()
+        n_basis = len(self.lattice().basis())
+        return np.asarray(self.types()).reshape(
+            (int(na), int(nb), int(nc), n_basis)
+        )
+
     def type_counts(self) -> dict[str, int]:
         """Return the current particle count per species (excluding ``'*'``)."""
-        counts = self.particlesPerType()
-        names = self._backend().typeNames()
+        cpp_config = self._backend()
+        if isinstance(cpp_config, _ExtConfiguration):
+            counts = _ExtConfiguration.particlesPerType(cpp_config)
+            names = _ExtConfiguration.typeNames(cpp_config)
+        else:
+            counts = self.particlesPerType()
+            names = cpp_config.typeNames()
         return {
             str(name): int(count)
             for name, count in zip(names, counts, strict=True)

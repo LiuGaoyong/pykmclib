@@ -146,3 +146,12 @@ jobs:
 
       - name: Attach the wheels and the sdist
         run: gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+
+  deploy_docs:
+    name: deploy bilingual docs to GitHub Pages
+    needs: [github_release]
+    uses: ./.github/workflows/docs.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

@@ -10,7 +10,7 @@
 
 import numpy
 
-from pykmclib.Backend import Backend
+from pykmclib.core.backend import Backend
 from pykmclib._core.Exceptions.Error import Error
 from pykmclib._core.Utilities.ConversionUtilities import stdVectorTypeBucketToPython
 

@@ -14,9 +14,12 @@ from pykmclib._core.CoreComponents.KMCInteractions import (
 from pykmclib._core.PluginInterfaces.KMCRateCalculatorPlugin import (
     KMCRateCalculatorPlugin as _CoreKMCRateCalculatorPlugin,
 )
+from pykmclib.plugins.rate_calculator import (
+    KMCRateCalculatorPlugin,
+    configure_rate_calculator,
+)
 
 from .exceptions import Error
-from .plugins import KMCRateCalculatorPlugin, configure_rate_calculator
 
 __all__ = ["KMCInteractions"]
 

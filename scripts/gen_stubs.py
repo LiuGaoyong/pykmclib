@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the type stub of the compiled backend (``_backend.pyi``).
 
-The extension module ``pykmclib.Backend._backend`` is built with pybind11 and
+The extension module ``pykmclib.core.backend._backend`` is built with pybind11 and
 carries no type information of its own.  ``pybind11-stubgen`` derives a stub
 from the signatures pybind11 embeds in the docstrings; the result is committed
 next to the module so that editors and type checkers see the backend classes.
@@ -12,7 +12,7 @@ changes how signatures are rendered.
 
 Usage
 -----
-    python scripts/gen_stubs.py           # refresh src/pykmclib/Backend/_backend.pyi
+    python scripts/gen_stubs.py           # refresh src/pykmclib/core/backend/_backend.pyi
     python scripts/gen_stubs.py --check   # verify no drift (CI)
 """
 
@@ -26,8 +26,8 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MODULE = "pykmclib.Backend._backend"
-STUB = REPO_ROOT / "src" / "pykmclib" / "Backend" / "_backend.pyi"
+MODULE = "pykmclib.core.backend._backend"
+STUB = REPO_ROOT / "src" / "pykmclib" / "core" / "backend" / "_backend.pyi"
 
 
 def generate() -> str:

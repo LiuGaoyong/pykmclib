@@ -6,7 +6,7 @@ The upstream KMCLib Python layer lives in ``third_party/KMCLib/python/src/KMCLib
 is vendored).  pykmclib mirrors it under :mod:`pykmclib._core`, rewriting only
 the absolute imports::
 
-    from KMCLib.Backend import Backend  ->  from pykmclib.Backend import Backend
+    from KMCLib.Backend import Backend  ->  from pykmclib.core.backend import Backend
     from KMCLib.CoreComponents...       ->  from pykmclib._core.CoreComponents...
 
 Everything else is byte-identical to upstream, so a refresh is a mechanical,
@@ -15,7 +15,7 @@ in :mod:`pykmclib.core`.
 
 Upstream's top-level ``__init__.py`` (which imports ``NanoLanguage`` and prints
 a banner on import) and empty ``Backend/__init__.py`` (replaced by
-``src/pykmclib/Backend/``) are skipped; ``src/pykmclib/_core/__init__.py`` is
+``src/pykmclib/core/backend/``) are skipped; ``src/pykmclib/_core/__init__.py`` is
 maintained by hand as a package marker.
 
 Any other ``.py`` file in ``src/pykmclib/_core`` that has no upstream
@@ -63,9 +63,9 @@ IMPORT_RE = re.compile(
 
 
 def rewrite(text: str) -> str:
-    """Rewrite absolute ``KMCLib`` imports to ``pykmclib.Backend`` / ``pykmclib._core``."""
+    """Rewrite absolute ``KMCLib`` imports to ``pykmclib.core.backend`` / ``pykmclib._core``."""
     text = BACKEND_IMPORT_RE.sub(
-        lambda m: f"{m.group('indent')}{m.group('kw')} pykmclib.Backend",
+        lambda m: f"{m.group('indent')}{m.group('kw')} pykmclib.core.backend",
         text,
     )
     return IMPORT_RE.sub(

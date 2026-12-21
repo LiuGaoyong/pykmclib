@@ -3,7 +3,7 @@
 
 The upstream tests live in the vendored subtree and import ``KMCLib``; this
 runner aliases ``KMCLib`` to ``pykmclib``, ``KMCLib.Backend`` to
-``pykmclib.Backend``, and every upstream front-end subpackage under
+``pykmclib.core.backend``, and every upstream front-end subpackage under
 ``pykmclib._core`` to the matching ``KMCLib.<subpackage>`` name, so the tests
 exercise pykmclib unchanged.  Nothing is downloaded - the subtree always holds
 the tests of the vendored commit.
@@ -65,11 +65,11 @@ def alias_kmclib() -> None:
     """Make ``import KMCLib...`` resolve to pykmclib, without re-executing modules."""
     import pykmclib
     import pykmclib._core
-    import pykmclib.Backend
+    import pykmclib.core.backend
 
     for package, prefix in (
         (pykmclib._core, "pykmclib._core."),
-        (pykmclib.Backend, "pykmclib.Backend."),
+        (pykmclib.core.backend, "pykmclib.core.backend."),
     ):
         for info in pkgutil.walk_packages(package.__path__, prefix=prefix):
             try:
@@ -81,12 +81,14 @@ def alias_kmclib() -> None:
                 )
 
     sys.modules["KMCLib"] = pykmclib
-    sys.modules["KMCLib.Backend"] = pykmclib.Backend
+    sys.modules["KMCLib.Backend"] = pykmclib.core.backend
     for name, module in list(sys.modules.items()):
         if name.startswith("pykmclib._core."):
             sys.modules["KMCLib." + name[len("pykmclib._core.") :]] = module
-        elif name.startswith("pykmclib.Backend."):
-            sys.modules["KMCLib." + name[len("pykmclib.") :]] = module
+        elif name.startswith("pykmclib.core.backend."):
+            sys.modules[
+                "KMCLib.Backend." + name[len("pykmclib.core.backend.") :]
+            ] = module
 
 
 def load_file(path: Path, name: str) -> unittest.TestSuite:

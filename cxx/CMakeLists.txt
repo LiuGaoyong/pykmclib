@@ -160,8 +160,8 @@ endif()
 # Install into the wheel
 # ---------------------------------------------------------------------------
 install(TARGETS _backend
-  LIBRARY DESTINATION "${SKBUILD_PROJECT_NAME}/Backend"
-  RUNTIME DESTINATION "${SKBUILD_PROJECT_NAME}/Backend"
+  LIBRARY DESTINATION "${SKBUILD_PROJECT_NAME}/core/backend"
+  RUNTIME DESTINATION "${SKBUILD_PROJECT_NAME}/core/backend"
 )
 
 message(STATUS "pykmclib: KMCLib core from ${KMC_ROOT}")

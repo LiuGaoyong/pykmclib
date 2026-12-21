@@ -16,8 +16,8 @@ from pykmclib._core.Utilities.CheckUtilities import checkPositiveFloat
 from pykmclib._core.Utilities.ConversionUtilities import stdVectorCoordinateToNumpy2DArray
 from pykmclib._core.Utilities.ConversionUtilities import numpy2DArrayToStdVectorCoordinate
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend.Backend import MPICommons
-from pykmclib.Backend import Backend
+from pykmclib.core.backend.Backend import MPICommons
+from pykmclib.core.backend import Backend
 
 class OnTheFlyMSD(KMCAnalysisPlugin):
     """

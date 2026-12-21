@@ -19,8 +19,8 @@ from pykmclib._core.Utilities.CheckUtilities import checkSequenceOf
 from pykmclib._core.Utilities.ConversionUtilities import stdVectorStringToStringList
 from pykmclib._core.PluginInterfaces.KMCRateCalculatorPlugin import KMCRateCalculatorPlugin
 from pykmclib._core.Exceptions.Error import Error
-from pykmclib.Backend import Backend
-from pykmclib.Backend import Custom
+from pykmclib.core.backend import Backend
+from pykmclib.core.backend import Custom
 
 
 class KMCInteractions(object):

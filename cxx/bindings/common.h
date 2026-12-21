@@ -7,7 +7,7 @@
 // directory only adds the Python-visible layer.  Containers are converted by
 // pybind11's stl.h (Python lists/dicts), which is why the SWIG-style
 // StdVector* names are provided as plain Python façade classes in
-// src/pykmclib/Backend/Backend.py instead of as opaque C++ types.
+// src/pykmclib/core/backend/Backend.py instead of as opaque C++ types.
 
 #include <map>
 #include <string>
