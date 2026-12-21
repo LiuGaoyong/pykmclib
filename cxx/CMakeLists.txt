@@ -31,12 +31,29 @@ function(kmc_configure_target target)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Generated mpiflag.h (upstream generates this into its source tree instead)
+# MPI backend resolution and generated mpiflag.h
+#
+#   bridge (default): compile KMCLib with RUNMPI=true against the private
+#     cxx/compat/mpi_bridge/mpi.h shim so portable PyPI wheels carry zero
+#     libmpi dependency while delegating collectives to mpi4py at runtime.
+#   native (-DKMC_ENABLE_MPI=ON): link directly against a system C MPI library
+#     (MPI::MPI_C, compatible with MPI 2.0/3.0/3.1/4.0/5.0 and Windows MS-MPI).
+#   off: compile KMCLib with RUNMPI=false (serial only).
 # ---------------------------------------------------------------------------
 if(KMC_ENABLE_MPI)
-  set(KMC_RUNMPI true)
+  set(_kmc_mpi_backend "native")
 else()
+  string(TOLOWER "${KMC_MPI_BACKEND}" _kmc_mpi_backend)
+endif()
+if(NOT _kmc_mpi_backend MATCHES "^(bridge|native|off)$")
+  message(FATAL_ERROR
+    "KMC_MPI_BACKEND must be one of 'bridge', 'native', or 'off' (got '${KMC_MPI_BACKEND}')")
+endif()
+
+if(_kmc_mpi_backend STREQUAL "off")
   set(KMC_RUNMPI false)
+else()
+  set(KMC_RUNMPI true)
 endif()
 file(MAKE_DIRECTORY "${KMC_GEN_DIR}")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/mpiflag.h.in" "${KMC_GEN_DIR}/mpiflag.h" @ONLY)
@@ -97,16 +114,118 @@ endfunction()
 kmc_patch_matchlist_loop("hash.cpp")
 kmc_patch_matchlist_loop("matcher.cpp")
 
+# Write patched content into ${KMC_GEN_DIR}/${filename} (only when changed so
+# incremental builds stay clean) and swap it into KMC_SOURCES without ever
+# touching third_party/KMCLib/.
+function(kmc_replace_source_in_build_tree filename patched_content)
+  set(_src "${KMC_ROOT}/src/${filename}")
+  set(_dst "${KMC_GEN_DIR}/${filename}")
+  set(_write ON)
+  if(EXISTS "${_dst}")
+    file(READ "${_dst}" _existing)
+    if(_existing STREQUAL "${patched_content}")
+      set(_write OFF)
+    endif()
+  endif()
+  if(_write)
+    file(WRITE "${_dst}" "${patched_content}")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_src}")
+  list(REMOVE_ITEM KMC_SOURCES "${_src}")
+  list(APPEND KMC_SOURCES "${_dst}")
+  set(KMC_SOURCES "${KMC_SOURCES}" PARENT_SCOPE)
+endfunction()
+
+# Upstream MPI routines fix (applied in the build tree whenever RUNMPI=true):
+# 1. Guard empty std::vector<int>/<double> in sumOverProcesses() so &send[0]
+#    and &data[0] never trigger UB when global_tasks is empty (e.g. all rates
+#    cached).
+# 2. Short-circuit when MPICommons::size(comm) <= 1 so serial runs avoid
+#    redundant heap allocations/copies on every KMC step.
+if(NOT _kmc_mpi_backend STREQUAL "off")
+  file(READ "${KMC_ROOT}/src/mpiroutines.cpp" _mpir_content)
+  string(REPLACE
+    "#include \"mpiroutines.h\""
+    "#include \"mpiroutines.h\"\n#include \"mpicommons.h\""
+    _mpir_content "${_mpir_content}")
+  string(REPLACE
+    "    // Only one integer is sent."
+    "    if (MPICommons::size(comm) <= 1) { return; }\n    // Only one integer is sent."
+    _mpir_content "${_mpir_content}")
+  string(REPLACE
+    "    const int size = 1;\n\n    // Copy the data over to the send buffer."
+    "    if (MPICommons::size(comm) <= 1) { return; }\n    const int size = 1;\n\n    // Copy the data over to the send buffer."
+    _mpir_content "${_mpir_content}")
+  string(REPLACE
+    "    const int size = data.size();\n\n    // Copy the data over to the send buffer."
+    "    const int size = data.size();\n    if (size == 0 || MPICommons::size(comm) <= 1) { return; }\n\n    // Copy the data over to the send buffer."
+    _mpir_content "${_mpir_content}")
+  string(FIND "${_mpir_content}" "if (size == 0 || MPICommons::size(comm) <= 1)" _mpir_check)
+  if(_mpir_check EQUAL -1)
+    message(FATAL_ERROR "Failed to apply build-tree MPI guard patch to mpiroutines.cpp")
+  endif()
+  kmc_replace_source_in_build_tree("mpiroutines.cpp" "${_mpir_content}")
+endif()
+
+# Upstream native MPI lifecycle fix (applied only when linking real MPI::MPI_C):
+# - Avoid passing uninitialized `char** argv` to MPI_Init.
+# - Check MPI_Initialized / MPI_Finalized so pykmclib coexists safely with
+#   mpi4py or host code that already initialized MPI, and never calls
+#   MPI_Comm_rank/size/Barrier before init or after finalize.
+if(_kmc_mpi_backend STREQUAL "native")
+  file(READ "${KMC_ROOT}/src/mpicommons.cpp" _mpic_content)
+  string(REPLACE
+    "bool inited__    = false;\nbool finalized__ = false;"
+    "bool inited__    = false;\nbool finalized__ = false;\nbool we_inited__ = false;"
+    _mpic_content "${_mpic_content}")
+  string(REPLACE
+    "    // Dummy args.\n    int argc = 0;\n    char** argv;\n\n    // Make the init call.\n    MPI_Init( &argc, &argv );"
+    "    int already_inited = 0;\n    MPI_Initialized(&already_inited);\n    if (!already_inited) {\n        int argc = 0;\n        char** argv = nullptr;\n        MPI_Init(&argc, &argv);\n        we_inited__ = true;\n    }"
+    _mpic_content "${_mpic_content}")
+  string(REPLACE
+    "        MPI_Finalize();\n        finalized__ = true;"
+    "        int already_finalized = 0;\n        MPI_Finalized(&already_finalized);\n        if (we_inited__ && !already_finalized) {\n            MPI_Finalize();\n        }\n        finalized__ = true;"
+    _mpic_content "${_mpic_content}")
+  string(REPLACE
+    "    int rank;\n    MPI_Comm_rank( comm, &rank );\n    return rank;"
+    "    int inited = 0, fin = 0;\n    MPI_Initialized(&inited);\n    MPI_Finalized(&fin);\n    if (!inited || fin) { return 0; }\n    int rank = 0;\n    MPI_Comm_rank( comm, &rank );\n    return rank;"
+    _mpic_content "${_mpic_content}")
+  string(REPLACE
+    "    int size;\n    MPI_Comm_size( comm, &size );\n    return size;"
+    "    int inited = 0, fin = 0;\n    MPI_Initialized(&inited);\n    MPI_Finalized(&fin);\n    if (!inited || fin) { return 1; }\n    int size = 1;\n    MPI_Comm_size( comm, &size );\n    return size;"
+    _mpic_content "${_mpic_content}")
+  string(REPLACE
+    "    MPI_Barrier( comm );"
+    "    int inited = 0, fin = 0;\n    MPI_Initialized(&inited);\n    MPI_Finalized(&fin);\n    if (!inited || fin) { return; }\n    MPI_Barrier( comm );"
+    _mpic_content "${_mpic_content}")
+  string(FIND "${_mpic_content}" "we_inited__" _mpic_check)
+  if(_mpic_check EQUAL -1)
+    message(FATAL_ERROR "Failed to apply build-tree MPI lifecycle patch to mpicommons.cpp")
+  endif()
+  kmc_replace_source_in_build_tree("mpicommons.cpp" "${_mpic_content}")
+endif()
+
 add_library(kmc_core STATIC ${KMC_SOURCES} "${MD5_DIR}/externals/md5.c")
 set_source_files_properties("${MD5_DIR}/externals/md5.c" PROPERTIES LANGUAGE CXX)
 
-target_include_directories(kmc_core
-  PUBLIC
-    "${KMC_ROOT}/src"
-  PRIVATE
-    "${KMC_GEN_DIR}"
-    "${MD5_DIR}"
-)
+if(_kmc_mpi_backend STREQUAL "bridge")
+  target_include_directories(kmc_core
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/compat/mpi_bridge"
+      "${KMC_ROOT}/src"
+    PRIVATE
+      "${KMC_GEN_DIR}"
+      "${MD5_DIR}"
+  )
+else()
+  target_include_directories(kmc_core
+    PUBLIC
+      "${KMC_ROOT}/src"
+    PRIVATE
+      "${KMC_GEN_DIR}"
+      "${MD5_DIR}"
+  )
+endif()
 
 kmc_configure_target(kmc_core)
 set_target_properties(kmc_core PROPERTIES
@@ -124,9 +243,9 @@ if(NOT MSVC)
   )
 endif()
 
-if(KMC_ENABLE_MPI)
-  find_package(MPI REQUIRED COMPONENTS CXX)
-  target_link_libraries(kmc_core PUBLIC MPI::MPI_CXX)
+if(_kmc_mpi_backend STREQUAL "native")
+  find_package(MPI REQUIRED COMPONENTS C)
+  target_link_libraries(kmc_core PUBLIC MPI::MPI_C)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -167,6 +286,10 @@ file(GLOB KMC_BINDING_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bin
 list(SORT KMC_BINDING_SOURCES)
 
 pybind11_add_module(_backend MODULE ${KMC_BINDING_SOURCES})
+if(_kmc_mpi_backend STREQUAL "bridge")
+  target_sources(_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat/mpi_bridge/mpi_bridge.cpp")
+  target_include_directories(_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat/mpi_bridge")
+endif()
 target_link_libraries(_backend PRIVATE kmc_core kmc_custom)
 target_include_directories(_backend PRIVATE
   "${KMC_ROOT}/src"
@@ -200,5 +323,5 @@ install(TARGETS _backend
 
 message(STATUS "pykmclib: KMCLib core from ${KMC_ROOT}")
 message(STATUS "pykmclib: pybind11 from ${pybind11_INCLUDE_DIRS}")
-message(STATUS "pykmclib: MPI ${KMC_ENABLE_MPI}")
+message(STATUS "pykmclib: MPI backend ${_kmc_mpi_backend} (RUNMPI=${KMC_RUNMPI})")
 message(STATUS "pykmclib: portable Linux wheel ${KMC_PORTABLE_LINUX_WHEEL}")

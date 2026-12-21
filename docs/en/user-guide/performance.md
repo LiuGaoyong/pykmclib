@@ -22,6 +22,25 @@ Measured on Apple Silicon (macOS arm64, Python 3.12):
 | Uncached Python rate callback 40×40 (20k steps) | 0.565 s (35.4 ksteps/s) | **0.483 s** (41.4 ksteps/s) | **1.17×** | Zero-boxing `(N, 3)` `float64` `ndarray` via `std::memcpy` |
 | Large $30^3$ (27,000 sites) setup | 0.111 s (110.7 ms) | **0.042 s** (41.7 ms) | **2.65×** | C++ NumPy `Configuration` constructor + zero-`deepcopy` `_StdVector` |
 
+## Multi-Core MPI Scaling (`v0.1.1`)
+
+Reproduce the 1-core vs 2-core vs 4-core scaling comparison locally (requires `mpi4py` and `mpirun`/`mpiexec`):
+
+```bash
+uv run python benchmarks/bench_mpi.py --repeats 3
+```
+
+Measured on Apple M2 (4 Performance + 4 Efficiency cores, macOS arm64, Python 3.12, Open MPI 5.0.11 + `mpi4py` 4.1.2, default `KMC_MPI_BACKEND=bridge`):
+
+| Workload | 1 core (serial) | 2 cores (speedup) | 4 cores (speedup) | Consistency |
+| :--- | ---: | ---: | ---: | :--- |
+| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.986 s | 0.522 s (**1.89×**, 94%) | 0.454 s (**2.17×**, 54%) | bit-for-bit identical |
+| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.834 s | 0.459 s (**1.81×**, 91%) | 0.364 s (**2.29×**, 57%) | bit-for-bit identical |
+| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.070 s | 0.116 s (**0.61×**, 30%) | 0.231 s (**0.30×**, 8%) | bit-for-bit identical |
+| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 2.132 s | 1.085 s (**1.97×**, 98%) | 0.665 s (**3.21×**, 80%) | bit-for-bit identical |
+
+See the [MPI Parallelism Guide](mpi.md) for usage patterns, hardware notes, and activation controls.
+
 ## Practical Performance Tips
 
 1. **Choose `dump_interval` and breaker `interval()` thoughtfully**

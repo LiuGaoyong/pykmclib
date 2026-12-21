@@ -28,3 +28,12 @@
 ::: pykmclib.core.model.KMCLatticeModel
 ::: pykmclib.core.model.simulation_time
 ::: pykmclib.core.model.suppress_output
+
+## MPI 并行控制
+
+::: pykmclib.core.mpi.MPIInfo
+::: pykmclib.core.mpi.enable_mpi
+::: pykmclib.core.mpi.disable_mpi
+::: pykmclib.core.mpi.use_mpi
+::: pykmclib.core.mpi.mpi_info
+::: pykmclib.core.mpi.detect_mpi_launcher

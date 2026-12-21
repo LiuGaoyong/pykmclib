@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .interactions import KMCInteractions
     from .lattice import KMCLattice, KMCUnitCell
     from .model import KMCLatticeModel, simulation_time, suppress_output
+    from .mpi import MPIInfo, disable_mpi, enable_mpi, mpi_info, use_mpi
     from .process import KMCBaseProcess, KMCBucketProcess, KMCProcess
 
 _EXPORTS: dict[str, tuple[str, str]] = {
@@ -35,8 +36,13 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "KMCLocalConfiguration": (".configuration", "KMCLocalConfiguration"),
     "KMCProcess": (".process", "KMCProcess"),
     "KMCUnitCell": (".lattice", "KMCUnitCell"),
+    "MPIInfo": (".mpi", "MPIInfo"),
+    "disable_mpi": (".mpi", "disable_mpi"),
+    "enable_mpi": (".mpi", "enable_mpi"),
+    "mpi_info": (".mpi", "mpi_info"),
     "simulation_time": (".model", "simulation_time"),
     "suppress_output": (".model", "suppress_output"),
+    "use_mpi": (".mpi", "use_mpi"),
 }
 
 __all__ = [
@@ -51,8 +57,13 @@ __all__ = [
     "KMCLocalConfiguration",
     "KMCProcess",
     "KMCUnitCell",
+    "MPIInfo",
+    "disable_mpi",
+    "enable_mpi",
+    "mpi_info",
     "simulation_time",
     "suppress_output",
+    "use_mpi",
 ]
 
 

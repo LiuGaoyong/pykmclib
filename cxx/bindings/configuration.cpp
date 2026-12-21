@@ -4,6 +4,24 @@
 
 #include <pybind11/numpy.h>
 
+namespace {
+
+void validate_possible_types(const std::map<std::string, int> &possible_types) {
+    for (const auto &entry : possible_types) {
+        if (entry.second < 0) {
+            throw py::value_error("possible_types values must be non-negative integers");
+        }
+    }
+}
+
+void validate_element_in_possible_types(const std::string &element, const std::map<std::string, int> &possible_types) {
+    if (possible_types.find(element) == possible_types.end()) {
+        throw py::value_error("species '" + element + "' is not present in possible_types");
+    }
+}
+
+}  // namespace
+
 void bind_configuration(py::module_ &m) {
     py::class_<Configuration>(m, "Configuration")
         .def(py::init([](const py::array_t<double, py::array::c_style> &coordinates,
@@ -16,12 +34,14 @@ void bind_configuration(py::module_ &m) {
                  if (elements.size() != n) {
                      throw py::value_error("elements length must match coordinates.shape[0]");
                  }
+                 validate_possible_types(possible_types);
                  auto buf = coordinates.unchecked<2>();
                  std::vector<std::vector<double>> coords_vec;
                  coords_vec.reserve(n);
                  std::vector<std::vector<std::string>> elems_vec;
                  elems_vec.reserve(n);
                  for (size_t i = 0; i < n; ++i) {
+                     validate_element_in_possible_types(elements[i], possible_types);
                      const auto row = static_cast<py::ssize_t>(i);
                      coords_vec.push_back({buf(row, 0), buf(row, 1), buf(row, 2)});
                      elems_vec.push_back({elements[i]});
@@ -35,10 +55,17 @@ void bind_configuration(py::module_ &m) {
                  if (coordinates.size() != elements.size()) {
                      throw py::value_error("coordinates and elements must have the same length");
                  }
-                 for (size_t i = 0; i < elements.size(); ++i) {
+                 validate_possible_types(possible_types);
+                 for (size_t i = 0; i < coordinates.size(); ++i) {
+                     if (coordinates[i].size() != 3) {
+                         throw py::value_error("each coordinate entry must have exactly 3 values");
+                     }
                      if (elements[i].empty()) {
                          throw py::value_error(
                              "each site must contain at least one species entry (use an explicit empty-site species such as 'V')");
+                     }
+                     for (const auto &species : elements[i]) {
+                         validate_element_in_possible_types(species, possible_types);
                      }
                  }
                  return new Configuration(coordinates, elements, possible_types);

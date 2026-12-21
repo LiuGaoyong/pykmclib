@@ -202,6 +202,16 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                 )
             )
 
+        if (
+            int(_Backend.MPICommons.size()) > 1
+            and control_parameters.rngType() == _Backend.DEVICE
+        ):
+            raise Error(
+                "DEVICE random number generator cannot be synchronized across "
+                "multiple MPI ranks; use a deterministic RNG such as 'MT', "
+                "'MINSTD', 'RANLUX24', or 'RANLUX48'."
+            )
+
         if not _Backend.setRngType(control_parameters.rngType()):
             raise Error(
                 "DEVICE random number generator is not supported by your system, "
@@ -265,6 +275,19 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         n_dump = control_parameters.dumpInterval()
         n_analyse = int(control_parameters.analysisInterval())
         dump_time = control_parameters.dumpTimeInterval()
+
+        for breaker in breaker_list:
+            b_interval = breaker.interval()
+            if isinstance(b_interval, bool) or not isinstance(
+                b_interval, (int, np.integer)
+            ):
+                raise Error(
+                    "Breaker interval() must return a positive integer."
+                )
+            if int(b_interval) < 1:
+                raise Error(
+                    "Breaker interval() must return a positive integer."
+                )
 
         prettyPrint(
             f" KMCLib: Runing for {n_steps:d} steps, starting from time: {t0:f}\n"

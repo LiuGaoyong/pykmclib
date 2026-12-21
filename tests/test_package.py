@@ -69,13 +69,18 @@ def test_public_api_is_exported():
         "OnTheFlyMSD",
         "KMCRateCalculatorPlugin",
         "MPICommons",
+        "MPIInfo",
         "Error",
         "TimeAveragedComposition",
         "EventCounter",
         "TimeLimitBreaker",
         "configure_rate_calculator",
+        "disable_mpi",
+        "enable_mpi",
+        "mpi_info",
         "simulation_time",
         "suppress_output",
+        "use_mpi",
     ):
         assert name in pykmclib.__all__
         assert getattr(pykmclib, name) is not None

@@ -26,11 +26,14 @@
 
 | Extra | Installs | Use case |
 | :--- | :--- | :--- |
+| `mpi` | `mpi4py>=3.0` | Cross-platform runtime MPI parallelism (MPI 3.0–5.0) |
 | `examples` | `matplotlib>=3.7` | Plotting figures in `examples/` (`--plot`) |
 | `test` | `pytest>=8`, `pytest-cov` | Running the test suite |
 | `docs` | `mkdocs<2`, `mkdocs-material`, `mkdocs-static-i18n`, `mkdocstrings[python]` | Building this bilingual documentation site locally |
 
 ```bash
+pip install "pykmclib[mpi]" mpich     # Linux / macOS (or openmpi)
+pip install "pykmclib[mpi]" impi-rt   # Windows (or install system MS-MPI)
 pip install "pykmclib[examples]"
 ```
 
@@ -58,16 +61,15 @@ cd pykmclib
 uv sync --all-groups --extra examples
 ```
 
-### Enabling MPI (Experimental)
+### Native C MPI Build (HPC Clusters)
 
-The serial build is the default. To compile against an installed MPI toolchain:
+Prebuilt PyPI wheels already include the runtime `mpi4py` bridge (`KMC_MPI_BACKEND=bridge`) and work out of the box with `pip install "pykmclib[mpi]"`. If you prefer linking directly against a cluster's native C MPI library (`MPI::MPI_C`) without the Python bridge layer:
 
 ```bash
 SKBUILD_CMAKE_DEFINE="KMC_ENABLE_MPI=ON" pip install --no-binary pykmclib pykmclib
 ```
 
-!!! warning
-    The MPI code path is preserved from upstream KMCLib, but prebuilt wheels are serial and MPI execution is currently unverified in CI.
+See the [MPI Parallelism Guide](../user-guide/mpi.md) for activation rules, hybrid sub-communicators, and multi-core scaling benchmarks.
 
 ## Verifying Your Installation
 

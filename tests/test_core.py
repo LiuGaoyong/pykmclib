@@ -186,12 +186,18 @@ def test_configuration_from_uniform_ndarray_and_type_indices():
     assert cfg.types_grid()[0, 1, 0, 0] == "B"
     assert "KMCConfiguration" in repr(cfg)
 
-    # Accepts 2D NumPy string arrays directly.
+    # Accepts 2D NumPy string arrays directly (both Unicode 'U' and bytes 'S').
     grid_input = np.array([["A", "B"], ["A", "A"]])
     cfg_np = KMCConfiguration(
         lattice=lattice, types=grid_input, possible_types=("A", "B")
     )
     assert cfg_np.types() == ["A", "B", "A", "A"]
+
+    bytes_input = np.array([[b"A", b"B"], [b"A", b"A"]], dtype="S1")
+    cfg_bytes = KMCConfiguration(
+        lattice=lattice, types=bytes_input, possible_types=("A", "B")
+    )
+    assert cfg_bytes.types() == ["A", "B", "A", "A"]
 
     with pytest.raises(KeyError):
         cfg.species_index("UNKNOWN")
@@ -496,6 +502,13 @@ def test_time_averaged_composition_event_counter_and_time_limit_breaker():
     assert len(comp.block_coverages("A")) == comp.n_blocks
     assert len(comp.times()) == comp.n_blocks
 
+    # Skipping all or more blocks than recorded must raise rather than falling
+    # back to the single last instantaneous snapshot.
+    with pytest.raises(ValueError, match="skip_blocks"):
+        comp.mean_counts(skip_blocks=comp.n_blocks)
+    with pytest.raises(ValueError, match="skip_blocks"):
+        comp.mean_coverages(skip_blocks=comp.n_blocks + 5)
+
     assert counter.count > 0
     assert counter.per_process == {0: counter.count}
     assert counter.tof() == pytest.approx(0.20, abs=0.02)
@@ -572,3 +585,53 @@ def test_plugin_input_validation_and_suppress_output(capsys):
     assert math.isfinite(float(len(Composition(time_interval=2).data())))
     assert "ProcessStatistics" in repr(ProcessStatistics([0], time_interval=2))
     assert "TimeStepDistribution" in repr(TimeStepDistribution(binsize=1))
+
+
+def test_invalid_breaker_interval_and_cpp_binding_guards():
+    from pykmclib.core.backend import Backend
+
+    class ZeroIntervalBreaker(KMCBreakerPlugin):
+        def interval(self) -> int:
+            return 0
+
+        def evaluate(self, step, time, configuration) -> bool:
+            return False
+
+    cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+    lattice = KMCLattice(
+        unit_cell=cell, repetitions=(2, 1, 1), periodic=(True, False, False)
+    )
+    cfg = KMCConfiguration.from_uniform(lattice, "A", possible_types=["A", "B"])
+    inter = KMCInteractions([KMCProcess.site_reaction("A", "B")])
+    model = KMCLatticeModel(cfg, inter)
+    with pytest.raises(Error, match="positive integer"):
+        model.run(
+            steps=5,
+            dump_interval=5,
+            breakers=[ZeroIntervalBreaker()],
+            quiet=True,
+        )
+
+    # C++ binding validation guards prevent segfaults/OOM on invalid inputs.
+    with pytest.raises(ValueError, match="non-negative"):
+        Backend.TypeBucket(-1)
+    with pytest.raises(ValueError, match="invalid RNG"):
+        Backend.setRngType(999)
+    with pytest.raises(ValueError, match="n_basis"):
+        Backend.LatticeMap(0, [2, 2, 1], [True, True, False])
+    with pytest.raises(ValueError, match="repetitions"):
+        Backend.LatticeMap(1, [2, 2], [True, True, False])
+    with pytest.raises(ValueError, match="repetitions"):
+        Backend.LatticeMap(1, [2, 0, 1], [True, True, False])
+    with pytest.raises(ValueError, match="periodic"):
+        Backend.LatticeMap(1, [2, 2, 1], [True, True])
+    with pytest.raises(ValueError, match="exactly 3"):
+        Backend.Configuration([[0.0, 0.0]], [["A"]], {"A": 0})
+    with pytest.raises(ValueError, match="non-negative"):
+        Backend.Configuration([[0.0, 0.0, 0.0]], [["A"]], {"A": -1})
+    with pytest.raises(ValueError, match="not present in possible_types"):
+        Backend.Configuration([[0.0, 0.0, 0.0]], [["MISSING"]], {"A": 0})
+    with pytest.raises(ValueError, match="not present in possible_types"):
+        Backend.Configuration(
+            np.zeros((1, 3), dtype=np.float64), ["MISSING"], {"A": 0}
+        )

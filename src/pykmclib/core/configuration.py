@@ -71,7 +71,10 @@ class KMCConfiguration(_CoreKMCConfiguration):
     ) -> None:
         resolved_types = types
         if isinstance(types, np.ndarray) and types.dtype.kind in ("U", "S"):
-            resolved_types = [str(item) for item in types.ravel().tolist()]
+            resolved_types = [
+                item.decode("utf-8") if isinstance(item, bytes) else str(item)
+                for item in types.ravel().tolist()
+            ]
         resolved_possible = (
             list(possible_types)
             if isinstance(possible_types, tuple)

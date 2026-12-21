@@ -175,6 +175,11 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         """Time-weighted mean particle count per species after ``skip_blocks``."""
         if skip_blocks < 0:
             raise ValueError("skip_blocks must be non-negative")
+        if skip_blocks > 0 and skip_blocks >= len(self._blocks):
+            raise ValueError(
+                f"skip_blocks ({skip_blocks}) must be less than "
+                f"n_blocks ({len(self._blocks)})"
+            )
         if self._blocks and skip_blocks < len(self._blocks):
             blocks = np.asarray(self._blocks[skip_blocks:], dtype=float)
             weights = np.asarray(

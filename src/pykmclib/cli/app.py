@@ -133,58 +133,66 @@ def run(cfg: Any, output_dir: str | os.PathLike[str]) -> Any:
     """
     from hydra.utils import instantiate
 
-    from pykmclib import KMCLatticeModel
+    from pykmclib import KMCLatticeModel, MPICommons
+    from pykmclib.core.mpi import _scoped_mpi_mode
 
-    out_path = Path(output_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
+    mpi_setting = cfg.get("mpi", "auto")
+    with _scoped_mpi_mode(mpi_setting):
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
 
-    # The upstream front end checks its arguments against builtin containers, so
-    # OmegaConf nodes are converted to plain lists and dicts.
-    configuration = instantiate(cfg.model.configuration, _convert_="all")
-    interactions = instantiate(cfg.model.interactions, _convert_="all")
-    rate_spec = cfg.model.get("rate_calculator")
-    if rate_spec is not None:
-        interactions.setRateCalculator(
-            rate_calculator=_rate_calculator(rate_spec)
-        )
-    model = KMCLatticeModel(
-        configuration=configuration, interactions=interactions
-    )
-
-    control_parameters = instantiate(cfg.control, _convert_="all")
-    analysis = [
-        instantiate(plugin, _convert_="all")
-        for plugin in (cfg.get("analysis") or ())
-    ]
-    breakers = [
-        instantiate(plugin, _convert_="all")
-        for plugin in (cfg.get("breakers") or ())
-    ]
-
-    trajectory_filename = cfg.trajectory.filename
-    if trajectory_filename is not None:
-        trajectory_path = out_path / str(trajectory_filename)
-        trajectory_path.parent.mkdir(parents=True, exist_ok=True)
-        trajectory_filename = str(trajectory_path)
-
-    quiet = bool(cfg.get("quiet", False))
-    model.run(
-        control_parameters=control_parameters,
-        trajectory_filename=trajectory_filename,
-        trajectory_type=cfg.trajectory.type,
-        analysis=analysis or None,
-        breakers=breakers or None,
-        quiet=quiet,
-    )
-
-    for index, plugin in enumerate(analysis):
-        if hasattr(plugin, "printResults"):
-            result_path = (
-                out_path / f"analysis_{index}_{type(plugin).__name__}.txt"
+        # The upstream front end checks its arguments against builtin containers,
+        # so OmegaConf nodes are converted to plain lists and dicts.
+        configuration = instantiate(cfg.model.configuration, _convert_="all")
+        interactions = instantiate(cfg.model.interactions, _convert_="all")
+        rate_spec = cfg.model.get("rate_calculator")
+        if rate_spec is not None:
+            interactions.setRateCalculator(
+                rate_calculator=_rate_calculator(rate_spec)
             )
-            with result_path.open("w", encoding="utf-8") as stream:
-                plugin.printResults(stream)
-    return model
+        model = KMCLatticeModel(
+            configuration=configuration, interactions=interactions
+        )
+
+        control_parameters = instantiate(cfg.control, _convert_="all")
+        analysis = [
+            instantiate(plugin, _convert_="all")
+            for plugin in (cfg.get("analysis") or ())
+        ]
+        breakers = [
+            instantiate(plugin, _convert_="all")
+            for plugin in (cfg.get("breakers") or ())
+        ]
+
+        trajectory_filename = cfg.trajectory.filename
+        if trajectory_filename is not None:
+            trajectory_path = out_path / str(trajectory_filename)
+            if MPICommons.isMaster():
+                trajectory_path.parent.mkdir(parents=True, exist_ok=True)
+            MPICommons.barrier()
+            trajectory_filename = str(trajectory_path)
+
+        quiet = bool(cfg.get("quiet", False))
+        model.run(
+            control_parameters=control_parameters,
+            trajectory_filename=trajectory_filename,
+            trajectory_type=cfg.trajectory.type,
+            analysis=analysis or None,
+            breakers=breakers or None,
+            quiet=quiet,
+        )
+
+        if MPICommons.isMaster():
+            for index, plugin in enumerate(analysis):
+                if hasattr(plugin, "printResults"):
+                    result_path = (
+                        out_path
+                        / f"analysis_{index}_{type(plugin).__name__}.txt"
+                    )
+                    with result_path.open("w", encoding="utf-8") as stream:
+                        plugin.printResults(stream)
+        MPICommons.barrier()
+        return model
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:

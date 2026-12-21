@@ -70,6 +70,7 @@ plugins:
             Lattice & Configuration: 晶格与构型
             Processes & Rate Calculators: 过程与速率计算器
             Running & Control: 模拟运行与控制
+            MPI Parallelism: MPI 并行计算
             Analysis & Breakers: 分析插件与终止器
             Performance & Benchmarks: 性能与基准测试
             Migration Guide: 迁移指南
@@ -158,6 +159,7 @@ nav:
       - Lattice & Configuration: user-guide/lattice-and-config.md
       - Processes & Rate Calculators: user-guide/processes-and-rates.md
       - Running & Control: user-guide/running-and-control.md
+      - MPI Parallelism: user-guide/mpi.md
       - Analysis & Breakers: user-guide/analysis-and-breakers.md
       - Performance & Benchmarks: user-guide/performance.md
       - Migration Guide: user-guide/migration.md

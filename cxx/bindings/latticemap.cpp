@@ -7,6 +7,20 @@ void bind_latticemap(py::module_ &m) {
         .def(
             py::init([](const int n_basis, const std::vector<int> &repetitions,
                         const std::vector<bool> &periodic) {
+                if (n_basis <= 0) {
+                    throw py::value_error("n_basis must be a positive integer");
+                }
+                if (repetitions.size() != 3) {
+                    throw py::value_error("repetitions must have exactly 3 entries");
+                }
+                for (int r : repetitions) {
+                    if (r <= 0) {
+                        throw py::value_error("repetitions entries must be positive integers");
+                    }
+                }
+                if (periodic.size() != 3) {
+                    throw py::value_error("periodic must have exactly 3 boolean entries");
+                }
                 return LatticeMap(n_basis, repetitions, periodic);
             }),
             py::arg("n_basis"), py::arg("repetitions"), py::arg("periodic"))

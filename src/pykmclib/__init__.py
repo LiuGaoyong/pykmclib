@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import atexit
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .analysis import (
     Composition,
@@ -51,6 +51,15 @@ from .core.exceptions import Error
 from .core.interactions import KMCInteractions
 from .core.lattice import KMCLattice, KMCUnitCell
 from .core.model import KMCLatticeModel, simulation_time, suppress_output
+from .core.mpi import (
+    MPIInfo,
+    _auto_init_mpi,
+    _cleanup_mpi,
+    disable_mpi,
+    enable_mpi,
+    mpi_info,
+    use_mpi,
+)
 from .core.process import KMCBaseProcess, KMCBucketProcess, KMCProcess
 from .io import (
     KMCConfigurationFromScript,
@@ -85,6 +94,7 @@ __all__ = [
     "KMCRateCalculatorPlugin",
     "KMCUnitCell",
     "MPICommons",
+    "MPIInfo",
     "OnTheFlyMSD",
     "ProcessStatistics",
     "TimeAveragedComposition",
@@ -92,17 +102,16 @@ __all__ = [
     "TimeStepDistribution",
     "__version__",
     "configure_rate_calculator",
+    "disable_mpi",
+    "enable_mpi",
+    "mpi_info",
     "simulation_time",
     "suppress_output",
+    "use_mpi",
 ]
 
-# Initialize MPI once, and finalize it on interpreter exit.  (Upstream also
-# printed a banner here; pykmclib keeps the import side-effect free.)
-MPICommons.init()
-
-
-def _finalize_mpi() -> None:
-    MPICommons.finalize()
-
-
-atexit.register(_finalize_mpi)
+# Stay serial by default; auto-activate MPI when running under a multi-rank
+# launcher (mpiexec / mpirun / srun) or when PYKMCLIB_MPI=1, and release
+# bridge/native MPI state cleanly on interpreter exit.
+_auto_init_mpi()
+atexit.register(_cleanup_mpi)

@@ -12,7 +12,18 @@ void bind_random(py::module_ &m) {
 
     m.def(
         "setRngType",
-        [](const int rng_type) { return setRngType(static_cast<RNG_TYPE>(rng_type)); },
+        [](const int rng_type) {
+            switch (rng_type) {
+                case static_cast<int>(MT):
+                case static_cast<int>(MINSTD):
+                case static_cast<int>(RANLUX24):
+                case static_cast<int>(RANLUX48):
+                case static_cast<int>(DEVICE):
+                    return setRngType(static_cast<RNG_TYPE>(rng_type));
+                default:
+                    throw py::value_error("invalid RNG type value");
+            }
+        },
         py::arg("rng_type"));
     m.def("seedRandom", &seedRandom, py::arg("time_seed"), py::arg("seed"));
     m.def("randomDouble01", &randomDouble01);

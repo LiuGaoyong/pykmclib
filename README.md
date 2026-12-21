@@ -14,7 +14,7 @@ subtree), bound with **pybind11** and built with **scikit-build-core + CMake**,
 with prebuilt wheels on PyPI and conda-forge.
 
 - **Bilingual Documentation**: [English](https://liugaoyong.github.io/pykmclib/) | [简体中文](https://liugaoyong.github.io/pykmclib/zh/)
-- **Status**: `0.1.0` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass
+- **Status**: `0.1.1` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass
   and 3 are known platform/NumPy/timing failures (see
   [porting-notes.md](docs/en/developer/porting-notes.md)); all 8 end-to-end
   upstream functional tests pass.
@@ -51,6 +51,17 @@ with prebuilt wheels on PyPI and conda-forge.
   - **10.5×** faster `config.types()` and **24.1×** faster `config.type_indices()`.
   - **1.38×** faster `TimeAveragedComposition` runs and **2.65×** faster
     large-lattice backend setup.
+- **Cross-platform optional MPI parallelism (`pykmclib[mpi]`)**:
+  - Prebuilt PyPI wheels on **Linux, macOS, and Windows** ship a zero-`libmpi`
+    runtime bridge (`KMC_MPI_BACKEND=bridge`) compatible with `mpi4py>=3.0` and
+    **MPI 3.0 / 3.1 / 4.0 / 4.1 / 5.0** runtimes (Open MPI, MPICH, Intel MPI,
+    Cray MPICH, MVAPICH, and Windows MS-MPI).
+  - Serial by default (zero overhead, never imports `mpi4py`); auto-activates
+    under `mpiexec` / `mpirun` / `srun`, with explicit `enable_mpi(comm)`,
+    `disable_mpi()`, `use_mpi(comm)`, `mpi_info()`, `PYKMCLIB_MPI=0|1|auto`,
+    and CLI `mpi=auto|true|false` controls.
+  - Hardened native C MPI source builds (`-DKMC_ENABLE_MPI=ON`, `MPI::MPI_C`)
+    for HPC clusters.
 - **Typed package**: ships `py.typed`, generated C++ backend stubs
   (`core/backend/_backend.pyi`), and Pyright-checked APIs.
 
@@ -69,11 +80,43 @@ conda install -c conda-forge pykmclib
 Optional extras and source installs:
 
 ```bash
+pip install "pykmclib[mpi]" mpich             # Linux / macOS: mpi4py + MPICH runtime (or openmpi)
+pip install "pykmclib[mpi]" impi-rt           # Windows: mpi4py + Intel MPI runtime (or system MS-MPI)
 pip install "pykmclib[examples]"              # adds matplotlib for example figures
 pip install "pykmclib[docs]"                  # MkDocs Material bilingual docs toolchain
 pip install --no-binary pykmclib pykmclib     # build from the self-contained sdist (CMake >= 3.21, C++17)
+SKBUILD_CMAKE_DEFINE="KMC_ENABLE_MPI=ON" pip install --no-binary pykmclib pykmclib  # native HPC C MPI build
 pip install git+https://github.com/LiuGaoyong/pykmclib.git
 ```
+
+### MPI Parallelism & Multi-Core Scaling
+
+`pykmclib` stays **serial by default** (zero `mpi4py` import or overhead) and
+automatically activates MPI when launched under `mpiexec`, `mpirun`, or `srun`
+with `mpi4py>=3.0` installed (supporting MPI 3.0–5.0 runtimes across Linux,
+macOS, and Windows). Use `PYKMCLIB_MPI=0` for independent outer-loop parameter
+sweeps, or `pykmclib.enable_mpi(comm)` / `with pykmclib.use_mpi(subcomm):` for
+explicit communicator control (including `comm.Split(...)` hybrid parallelism).
+
+Measured 1-core (serial) vs 2-core vs 4-core scaling on Apple M2 (4 Performance
++ 4 Efficiency cores, macOS arm64, Python 3.12, Open MPI 5.0.11 + `mpi4py`
+4.1.2, reproducible via `uv run python benchmarks/bench_mpi.py`):
+
+| Workload | 1 core (serial) | 2 cores (speedup) | 4 cores (speedup) | Consistency |
+| --- | ---: | ---: | ---: | --- |
+| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.986 s | 0.522 s (**1.89×**, 94%) | 0.454 s (**2.17×**, 54%) | bit-for-bit identical |
+| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.834 s | 0.459 s (**1.81×**, 91%) | 0.364 s (**2.29×**, 57%) | bit-for-bit identical |
+| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.070 s | 0.116 s (**0.61×**, 30%) | 0.231 s (**0.30×**, 8%) | bit-for-bit identical |
+| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 2.132 s | 1.085 s (**1.97×**, 98%) | 0.665 s (**3.21×**, 80%) | bit-for-bit identical |
+
+> **Guidance**: KMCLib replicates the lattice on every rank and synchronizes via
+> `MPI_Allreduce` on each step, so **single-trajectory MPI accelerates expensive
+> custom rate calculators** (e.g. multi-body cluster expansions or ML surrogates)
+> while **cheap fixed-rate models are faster serially**; for parameter sweeps or
+> ensemble averaging, run independent trajectories across ranks with
+> `PYKMCLIB_MPI=0`. On homogeneous multi-core HPC nodes (without Apple M2's
+> mixed Performance/Efficiency core scheduling), 4-core efficiency is higher
+> still. See the [MPI Parallelism Guide](docs/en/user-guide/mpi.md).
 
 Python 3.10 or newer is required. Prebuilt wheels are published for CPython
 3.10–3.14 on:

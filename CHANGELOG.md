@@ -3,7 +3,70 @@
 All notable releases of `pykmclib` are linked to their corresponding
 [PyPI release history](https://pypi.org/project/pykmclib/#history).
 
-## [0.1.0] - Unreleased
+## [0.1.1] - Unreleased
+
+### Added
+
+- **Cross-platform optional MPI support (`pykmclib[mpi]`, MPI 3.0–5.0)**:
+  - Added a private zero-`libmpi` C++ MPI shim and runtime `mpi4py` bridge
+    (`cxx/compat/mpi_bridge/{mpi.h,mpi_bridge.h,mpi_bridge.cpp}`, default
+    `KMC_MPI_BACKEND=bridge`) so portable PyPI wheels across **Linux, macOS,
+    and Windows** work with `mpi4py>=3.0` and any MPI 3.0 / 3.1 / 4.0 / 4.1 /
+    5.0 runtime (Open MPI, MPICH, Intel MPI, Cray MPICH, MVAPICH, and Windows
+    MS-MPI) without dynamic-linker symbol collisions or `libmpi` ABI lock-in.
+  - Added `pykmclib.core.mpi` (re-exported at top level): `MPIInfo`,
+    `enable_mpi(comm=None)`, `disable_mpi()`, `use_mpi(comm=None)`, and
+    `mpi_info()`, supporting custom `comm.Split(...)` sub-communicators for
+    hybrid replica × intra-trajectory parallelism.
+  - Implemented launcher auto-activation with serial-by-default zero-overhead
+    semantics: stays serial when no multi-rank launcher is present,
+    auto-activates under `mpiexec` / `mpirun` / `srun` (Open MPI, MPICH/Hydra,
+    Intel MPI, Windows MS-MPI, PMIx, MVAPICH2, and Slurm `srun` while avoiding
+    single-task `sbatch` false positives), and honors `PYKMCLIB_MPI=0|1|auto`
+    plus Hydra CLI `mpi=auto|true|false`.
+  - Added `[project.optional-dependencies].mpi = ["mpi4py>=3.0"]`, refreshed
+    `uv.lock`, and added 3-OS (`linux-bridge-mpich`, `linux-native-openmpi`,
+    `macos-bridge-mpich`, `windows-bridge-impi`) multi-process MPI CI jobs in
+    `.github/workflows/ci.yml`.
+  - Added `benchmarks/bench_mpi.py` (1-core vs 2-core vs 4-core MPI scaling and
+    bit-for-bit consistency verification), `tests/test_mpi.py`, and bilingual
+    MPI documentation (`docs/{en,zh}/user-guide/mpi.md`).
+
+### Fixes
+
+- **Upstream MPI build-tree fixes (`cxx/CMakeLists.txt`, zero edits to
+  `third_party/KMCLib/`)**:
+  - Guarded empty vectors in `sumOverProcesses(std::vector<int/double>&)`
+    (`mpiroutines.cpp`) against `&send[0]` / `&data[0]` UB when all custom
+    rates hit cache, and short-circuited `size <= 1` before temporary buffer
+    allocation so serial performance has zero regression.
+  - Switched native `-DKMC_ENABLE_MPI=ON` builds from `MPI::MPI_CXX` to
+    `MPI::MPI_C` (fixing Windows MS-MPI and modern Open MPI builds) and patched
+    `mpicommons.cpp` in the build tree to initialize `argv = nullptr` and check
+    `MPI_Initialized` / `MPI_Finalized` for safe coexistence with `mpi4py`.
+- **MPI runtime & CLI safety**:
+  - Rejected `rng_type="DEVICE"` when running across multiple MPI ranks
+    (`size > 1`) because hardware RNG streams cannot be synchronized across
+    ranks.
+  - Restricted Hydra CLI `analysis_*.txt` writes and trajectory directory
+    creation to `MPICommons.isMaster()` with barrier synchronization to prevent
+    multi-rank file corruption.
+- **Core, analysis & C++ binding validation fixes**:
+  - Decoded NumPy byte-string arrays (`dtype="S*"`, e.g. from HDF5/`.npz`) via
+    UTF-8 in `KMCConfiguration.__init__` instead of producing `"b'...'"`.
+  - Raised `ValueError` in `TimeAveragedComposition.mean_counts(skip_blocks=...)`
+    when `skip_blocks >= n_blocks` instead of silently falling back to the last
+    instantaneous step snapshot.
+  - Validated `breaker.interval() >= 1` before entering the KMC loop in
+    `KMCLatticeModel._run_fast()` to avoid `ZeroDivisionError`.
+  - Added explicit C++ pybind11 boundary validation in `Configuration` (3D
+    coordinate lengths, non-negative type indices, and species presence in
+    `possible_types`), `LatticeMap` (`n_basis > 0`, 3-element positive
+    `repetitions`, 3-element `periodic`), `TypeBucket(size >= 0)`, and
+    `setRngType(rng_type)` to prevent segfaults/OOM on malformed direct backend
+    calls.
+
+## [0.1.0] - 2026-12-21
 
 ### Breaking changes
 
@@ -172,5 +235,6 @@ Initial alpha release of `pykmclib` on PyPI and conda-forge:
   `py.typed`, generated `_backend.pyi` type stubs, and initial runnable
   examples.
 
-[0.1.0]: https://github.com/LiuGaoyong/pykmclib/compare/v0.0.1...HEAD
+[0.1.1]: https://github.com/LiuGaoyong/pykmclib/compare/v0.1.0...HEAD
+[0.1.0]: https://pypi.org/project/pykmclib/0.1.0/
 [0.0.1]: https://pypi.org/project/pykmclib/0.0.1/

@@ -28,6 +28,9 @@ breakers: []
 # Silence `KMCLib:` progress banners written to stdout.
 quiet: false
 
+# MPI mode: auto (activate under mpiexec/mpirun/srun), true, or false (serial).
+mpi: auto
+
 hydra:
   job:
     name: pykmclib

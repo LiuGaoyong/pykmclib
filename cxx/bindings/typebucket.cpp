@@ -27,7 +27,13 @@ void typebucket_set(TypeBucket &tb, int i, const int value) {
 void bind_typebucket(py::module_ &m) {
     py::class_<TypeBucket>(m, "TypeBucket")
         .def(py::init<>())
-        .def(py::init<int>(), py::arg("size"))
+        .def(py::init([](const int size) {
+                 if (size < 0) {
+                     throw py::value_error("TypeBucket size must be non-negative");
+                 }
+                 return TypeBucket(size);
+             }),
+             py::arg("size"))
         .def("size", &TypeBucket::size)
         .def("__len__", &TypeBucket::size)
         .def("__getitem__", &typebucket_get)

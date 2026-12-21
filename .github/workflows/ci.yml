@@ -168,3 +168,80 @@ jobs:
       # End-to-end runs (diffusion, buckets, Ising, on-the-fly rates). Slow.
       - name: Upstream functional tests
         run: uv run python scripts/run_upstream_tests.py --functests
+
+  mpi:
+    name: MPI (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-bridge-mpich, os: ubuntu-latest, mode: bridge }
+          - { name: linux-native-openmpi, os: ubuntu-latest, mode: native }
+          - { name: macos-bridge-mpich, os: macos-15, mode: bridge }
+          - { name: windows-bridge-impi, os: windows-latest, mode: bridge }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install build toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Install Open MPI dev libraries (Linux native)
+        if: matrix.mode == 'native'
+        run: sudo apt-get install -y openmpi-bin libopenmpi-dev
+
+      - name: Install build toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Install build toolchain (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja -y
+
+      - name: Sync bridge environment with mpi4py + runtime (Linux / macOS)
+        if: matrix.mode == 'bridge' && runner.os != 'Windows'
+        run: |
+          uv sync --all-groups --extra mpi --python 3.12
+          uv pip install --python .venv/bin/python mpich
+
+      - name: Sync bridge environment with mpi4py + Intel MPI (Windows)
+        if: matrix.mode == 'bridge' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          uv sync --all-groups --extra mpi --python 3.12
+          uv pip install --python .venv/Scripts/python.exe impi-rt
+
+      - name: Run multi-process MPI bridge tests (Linux / macOS)
+        if: matrix.mode == 'bridge' && runner.os != 'Windows'
+        shell: bash
+        run: |
+          uv run --no-sync mpiexec -n 2 .venv/bin/python -m pytest tests/test_mpi.py -q
+          PYKMCLIB_MPI=0 uv run --no-sync mpiexec -n 2 .venv/bin/python -c \
+            "import pykmclib; info = pykmclib.mpi_info(); assert not info.active and info.size == 1"
+
+      - name: Run multi-process MPI bridge tests (Windows)
+        if: matrix.mode == 'bridge' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $mpiexec = Get-ChildItem -Path .venv -Filter mpiexec.exe -Recurse | Select-Object -First 1
+          if (-not $mpiexec) { throw "mpiexec.exe not found under .venv" }
+          $env:Path = "$($mpiexec.DirectoryName);$env:Path"
+          & $mpiexec.FullName -n 2 .venv/Scripts/python.exe -m pytest tests/test_mpi.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYKMCLIB_MPI = "0"
+          & $mpiexec.FullName -n 2 .venv/Scripts/python.exe -c "import pykmclib; info = pykmclib.mpi_info(); assert not info.active and info.size == 1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and test native C MPI (Linux Open MPI)
+        if: matrix.mode == 'native'
+        shell: bash
+        env:
+          SKBUILD_CMAKE_DEFINE: "KMC_ENABLE_MPI=ON"
+        run: |
+          uv sync --all-groups --extra mpi --python 3.12 --reinstall-package pykmclib
+          mpirun --oversubscribe -np 2 .venv/bin/python -m pytest tests/test_mpi.py -q

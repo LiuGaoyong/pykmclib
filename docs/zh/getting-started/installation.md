@@ -26,11 +26,14 @@
 
 | 扩展名 | 安装内容 | 用途 |
 | :--- | :--- | :--- |
+| `mpi` | `mpi4py>=3.0` | 跨平台运行时 MPI 并行计算（兼容 MPI 3.0–5.0） |
 | `examples` | `matplotlib>=3.7` | 运行 `examples/` 脚本的 `--plot` 绘图功能 |
 | `test` | `pytest>=8`, `pytest-cov` | 运行单元测试与覆盖率检查 |
 | `docs` | `mkdocs<2`, `mkdocs-material`, `mkdocs-static-i18n`, `mkdocstrings[python]` | 在本地构建或预览本双语文档站 |
 
 ```bash
+pip install "pykmclib[mpi]" mpich     # Linux / macOS（或 openmpi）
+pip install "pykmclib[mpi]" impi-rt   # Windows（或安装系统 MS-MPI）
 pip install "pykmclib[examples]"
 ```
 
@@ -58,16 +61,15 @@ cd pykmclib
 uv sync --all-groups --extra examples
 ```
 
-### 启用 MPI 并行（实验性）
+### 原生 C MPI 源码编译（超算集群）
 
-默认构建为串行版本。若本地已安装 MPI 工具链，可通过 CMake 开关启用：
+官方预编译 PyPI wheel 已默认内置零 `libmpi` 依赖的运行时 `mpi4py` 桥接（`KMC_MPI_BACKEND=bridge`），安装 `pykmclib[mpi]` 与对应运行时即可直接三端运行。若希望在超算集群直接链接系统原生 C MPI 库（`MPI::MPI_C`）：
 
 ```bash
 SKBUILD_CMAKE_DEFINE="KMC_ENABLE_MPI=ON" pip install --no-binary pykmclib pykmclib
 ```
 
-!!! warning
-    MPI 代码路径自上游 KMCLib 保留，但官方 wheel 均为串行版本，且 MPI 运行尚未在 CI 中进行自动化验证。
+详见 [MPI 并行计算指南](../user-guide/mpi.md)。
 
 ## 验证安装
 
