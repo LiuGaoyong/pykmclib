@@ -3,8 +3,11 @@
 pykmclib is a re-packaging and Python-side re-development of *KMCLib*, the
 general framework for lattice kinetic Monte Carlo (kMC) simulations by Mikael
 Leetmaa.  The computationally heavy part is the original KMCLib C++ code,
-exposed to Python with pybind11; the Python API follows upstream KMCLib, so the
-upstream manual and examples apply with ``KMCLib`` renamed to ``pykmclib``.
+exposed to Python with pybind11; the pristine upstream Python front end lives
+in :mod:`pykmclib._core`, and the public API across :mod:`pykmclib.core`,
+:mod:`pykmclib.analysis`, :mod:`pykmclib.plugins`, and :mod:`pykmclib.io`
+subclasses those components to provide modern ergonomics, type annotations,
+and C++ fast paths while keeping full compatibility with upstream KMCLib.
 
 Please cite the KMCLib papers when publishing results:
 
@@ -14,59 +17,83 @@ Please cite the KMCLib papers when publishing results:
     DOI: 10.1016/j.cpc.2014.04.017
 
 pykmclib is a derivative work of KMCLib (Copyright (c) 2012-2016 Mikael
-Leetmaa, GPL-3.0-or-later) and is distributed under the same terms.
+Leetmaa, GPL-3.0-only), modified and re-packaged by LiuGaoyong (Copyright (c)
+2026 LiuGaoyong), and is distributed under the GNU General Public License
+version 3 only (GPL-3.0-only).
 """
 
 # Copyright (c)  2013-2015  Mikael Leetmaa
+# Modifications Copyright (c)  2026  LiuGaoyong
 #
-# This file is part of the KMCLib project distributed under the terms of the
-# GNU General Public License version 3, see <http://www.gnu.org/licenses/>.
-#
+# This file is part of pykmclib, derived from the KMCLib project, distributed
+# under the terms of the GNU General Public License version 3 (GPL-3.0-only),
+# see <http://www.gnu.org/licenses/>.
+
+from __future__ import annotations
 
 import atexit
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
 
-from .Analysis.Composition import Composition
-from .Analysis.OnTheFlyMSD import OnTheFlyMSD
-from .Analysis.ProcessStatistics import ProcessStatistics
-from .Analysis.TimeStepDistribution import TimeStepDistribution
-from .Backend.Backend import MPICommons
-from .CoreComponents.KMCBucketProcess import KMCBucketProcess
-from .CoreComponents.KMCConfiguration import KMCConfiguration
-from .CoreComponents.KMCControlParameters import KMCControlParameters
-from .CoreComponents.KMCInteractions import KMCInteractions
-from .CoreComponents.KMCLattice import KMCLattice
-from .CoreComponents.KMCLatticeModel import KMCLatticeModel
-from .CoreComponents.KMCLocalConfiguration import KMCLocalConfiguration
-from .CoreComponents.KMCProcess import KMCProcess
-from .CoreComponents.KMCUnitCell import KMCUnitCell
-from .PluginInterfaces.KMCAnalysisPlugin import KMCAnalysisPlugin
-from .PluginInterfaces.KMCBreakerPlugin import KMCBreakerPlugin
-from .PluginInterfaces.KMCRateCalculatorPlugin import KMCRateCalculatorPlugin
-from .Utilities.SaveAndReadUtilities import KMCConfigurationFromScript, KMCInteractionsFromScript
+from .analysis import (
+    Composition,
+    EventCounter,
+    KMCAnalysisPlugin,
+    OnTheFlyMSD,
+    ProcessStatistics,
+    TimeAveragedComposition,
+    TimeStepDistribution,
+)
+from .core.backend.Backend import MPICommons
+from .core.configuration import KMCConfiguration, KMCLocalConfiguration
+from .core.control import KMCControlParameters
+from .core.exceptions import Error
+from .core.interactions import KMCInteractions
+from .core.lattice import KMCLattice, KMCUnitCell
+from .core.model import KMCLatticeModel, simulation_time, suppress_output
+from .core.process import KMCBaseProcess, KMCBucketProcess, KMCProcess
+from .io import (
+    KMCConfigurationFromScript,
+    KMCInteractionsFromScript,
+    KMCLatticeModelFromScript,
+)
+from .plugins import (
+    KMCBreakerPlugin,
+    KMCRateCalculatorPlugin,
+    TimeLimitBreaker,
+    configure_rate_calculator,
+)
 
 __all__ = [
-    "KMCLocalConfiguration",
-    "KMCInteractions",
+    "Composition",
+    "Error",
+    "EventCounter",
+    "KMCAnalysisPlugin",
+    "KMCBaseProcess",
+    "KMCBreakerPlugin",
+    "KMCBucketProcess",
     "KMCConfiguration",
+    "KMCConfigurationFromScript",
+    "KMCControlParameters",
+    "KMCInteractions",
+    "KMCInteractionsFromScript",
     "KMCLattice",
     "KMCLatticeModel",
-    "KMCUnitCell",
-    "KMCControlParameters",
-    "KMCInteractionsFromScript",
-    "KMCConfigurationFromScript",
-    "KMCRateCalculatorPlugin",
-    "KMCAnalysisPlugin",
-    "KMCBreakerPlugin",
+    "KMCLatticeModelFromScript",
+    "KMCLocalConfiguration",
     "KMCProcess",
-    "KMCBucketProcess",
-    "OnTheFlyMSD",
-    "TimeStepDistribution",
-    "Composition",
-    "ProcessStatistics",
+    "KMCRateCalculatorPlugin",
+    "KMCUnitCell",
     "MPICommons",
+    "OnTheFlyMSD",
+    "ProcessStatistics",
+    "TimeAveragedComposition",
+    "TimeLimitBreaker",
+    "TimeStepDistribution",
     "__version__",
+    "configure_rate_calculator",
+    "simulation_time",
+    "suppress_output",
 ]
 
 # Initialize MPI once, and finalize it on interpreter exit.  (Upstream also
@@ -74,7 +101,7 @@ __all__ = [
 MPICommons.init()
 
 
-def _finalize_mpi():
+def _finalize_mpi() -> None:
     MPICommons.finalize()
 
 

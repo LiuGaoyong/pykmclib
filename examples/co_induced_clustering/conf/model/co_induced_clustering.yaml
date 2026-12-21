@@ -1,0 +1,38 @@
+# @package _global_
+#
+# The CO-induced clustering model of co_induced_clustering.py for the
+# `pykmclib` command: the ejection stage of the script (the run stops when
+# the step edge has nothing left to eject).  Run it from the directory of
+# co_induced_clustering.py, so that the functions and classes of that file
+# can be imported:
+#
+#   cd examples/co_induced_clustering
+#   pykmclib --config-dir conf model=co_induced_clustering
+#   pykmclib --config-dir conf model=co_induced_clustering model.configuration.size=40
+#   pykmclib -m --config-dir conf model=co_induced_clustering model.rate_calculator.ejection_barrier=0.20,0.30,0.35
+model:
+  configuration:
+    _target_: co_induced_clustering.build_configuration
+    size: 30
+  interactions:
+    _target_: co_induced_clustering.build_interactions
+    ejection: true
+  rate_calculator:
+    _class_: co_induced_clustering.ClusteringRateCalculator
+    ejection: true
+    ejection_barrier: 0.20
+    temperature: 298.0
+
+control:
+  number_of_steps: 5000000    # an upper bound: the breaker ends the run
+  dump_interval: 5000000
+  seed: 2023
+
+# The ejected fraction, the CO per ejected atom and the cluster sizes every
+# 200 steps; written to analysis_0_ClusterStatistics.txt.
+analysis:
+  - _target_: co_induced_clustering.ClusterStatistics
+    interval: 200
+
+breakers:
+  - _target_: co_induced_clustering.ReservoirEmpty

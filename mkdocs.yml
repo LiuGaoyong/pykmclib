@@ -1,0 +1,184 @@
+site_name: pykmclib
+site_url: https://liugaoyong.github.io/pykmclib/
+site_description: Lattice kinetic Monte Carlo simulations in Python with a pybind11-wrapped KMCLib C++ backend.
+site_author: LiuGaoyong
+repo_url: https://github.com/LiuGaoyong/pykmclib
+repo_name: LiuGaoyong/pykmclib
+copyright: "Copyright &copy; 2012-2016 Mikael Leetmaa; Modifications Copyright &copy; 2026 LiuGaoyong — GPL-3.0-only"
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+  - autorefs:
+      resolve_closest: true
+  - i18n:
+      docs_structure: folder
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: zh
+          name: 简体中文
+          build: true
+          site_name: pykmclib 中文文档
+          site_description: 基于 pybind11 封装 KMCLib C++ 引擎的现代 Python 晶格动力学蒙特卡洛（kMC）框架。
+          nav_translations:
+            Home: 首页
+            Getting Started: 快速开始
+            Installation: 安装指南
+            Quick Start: 快速上手
+            Command Line (Hydra CLI): 命令行接口（Hydra CLI）
+            User Guide: 用户指南
+            Architecture & Layering: 架构与分层设计
+            Lattice & Configuration: 晶格与构型
+            Processes & Rate Calculators: 过程与速率计算器
+            Running & Control: 模拟运行与控制
+            Analysis & Breakers: 分析插件与终止器
+            Performance & Benchmarks: 性能与基准测试
+            Migration Guide: 迁移指南
+            Examples: 科学案例
+            Overview: 案例总览
+            1D Diffusion: 一维示踪扩散
+            3D Vacancy Diffusion: 三维空位扩散
+            2D Ising Spin Model: 二维 Ising 自旋模型
+            Langmuir Adsorption: Langmuir 吸脱附
+            ZGB CO Oxidation: ZGB CO 氧化相变
+            RuO2(110) CO Oxidation: RuO2(110) CO 氧化催化
+            CO-Induced Cu Clustering: CO 诱导 Cu 团聚
+            API Reference: API 参考
+            API Overview: API 总览
+            Core Engine: 核心仿真引擎（core）
+            Analysis Plugins: 分析插件（analysis）
+            Dynamics & Breakers: 速率与终止插件（plugins）
+            Script I/O: 脚本读写（io）
+            Hydra CLI: 命令行模块（cli）
+            Developer & Release: 开发者与发布
+            Upstream KMCLib & Syncing: 上游 KMCLib 与同步
+            SWIG to pybind11 Porting: pybind11 移植笔记
+            Build, Release & GitHub Pages: 构建发布与 GitHub Pages 教程
+            License & Citation: 许可证与文献引用
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: sphinx
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            merge_init_into_class: true
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: false
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra_javascript:
+  - assets/javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/LiuGaoyong/pykmclib
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/pykmclib/
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - Quick Start: getting-started/quickstart.md
+      - Command Line (Hydra CLI): getting-started/cli.md
+  - User Guide:
+      - Architecture & Layering: user-guide/architecture.md
+      - Lattice & Configuration: user-guide/lattice-and-config.md
+      - Processes & Rate Calculators: user-guide/processes-and-rates.md
+      - Running & Control: user-guide/running-and-control.md
+      - Analysis & Breakers: user-guide/analysis-and-breakers.md
+      - Performance & Benchmarks: user-guide/performance.md
+      - Migration Guide: user-guide/migration.md
+  - Examples:
+      - Overview: examples/index.md
+      - 1D Diffusion: examples/diffusion-1d.md
+      - 3D Vacancy Diffusion: examples/diffusion-3d.md
+      - 2D Ising Spin Model: examples/ising.md
+      - Langmuir Adsorption: examples/langmuir.md
+      - ZGB CO Oxidation: examples/zgb.md
+      - RuO2(110) CO Oxidation: examples/ruo2-co-oxidation.md
+      - CO-Induced Cu Clustering: examples/co-induced-clustering.md
+  - API Reference:
+      - API Overview: api/index.md
+      - Core Engine: api/core.md
+      - Analysis Plugins: api/analysis.md
+      - Dynamics & Breakers: api/plugins.md
+      - Script I/O: api/io.md
+      - Hydra CLI: api/cli.md
+  - Developer & Release:
+      - Upstream KMCLib & Syncing: developer/upstream-notes.md
+      - SWIG to pybind11 Porting: developer/porting-notes.md
+      - Build, Release & GitHub Pages: developer/build-and-release.md
+      - License & Citation: developer/license-and-citation.md

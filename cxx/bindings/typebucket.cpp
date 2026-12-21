@@ -3,6 +3,9 @@
 namespace {
 
 int typebucket_get(const TypeBucket &tb, int i) {
+    if (i < 0) {
+        i += tb.size();
+    }
     if (i < 0 || i >= tb.size()) {
         throw py::index_error("TypeBucket index out of range.");
     }
@@ -10,6 +13,9 @@ int typebucket_get(const TypeBucket &tb, int i) {
 }
 
 void typebucket_set(TypeBucket &tb, int i, const int value) {
+    if (i < 0) {
+        i += tb.size();
+    }
     if (i < 0 || i >= tb.size()) {
         throw py::index_error("TypeBucket index out of range.");
     }

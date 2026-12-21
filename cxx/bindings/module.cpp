@@ -2,8 +2,8 @@
 
 PYBIND11_MODULE(_backend, m) {
     m.doc() =
-        "C++ backend of pykmclib (a repackaging of KMCLib, GPL-3.0-or-later).\n"
-        "Low level module: the Python facing API lives in pykmclib.Backend.";
+        "C++ backend of pykmclib (a repackaging of KMCLib, GPL-3.0-only).\n"
+        "Low level module: the Python facing API lives in pykmclib.core.backend.";
 
     bind_mpicommons(m);
     bind_random(m);
