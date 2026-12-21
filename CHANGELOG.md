@@ -129,6 +129,14 @@ All notable releases of `pykmclib` are linked to their corresponding
   column indices with `configuration.type_names()` and validated `0 < y < 1` in
   `zgb.py`; replaced independent-events Poisson errors in `ruo2_co_oxidation.py`
   with block-averaged TOF standard error estimation.
+- **Upstream out-of-bounds read fix (build-tree patch in `cxx/CMakeLists.txt`)**:
+  fixed a latent heap buffer over-read / `SIGSEGV` in upstream KMCLib's
+  `hashCustomRateInput` (`hash.cpp`) and `Matcher::updateSingleRate`
+  (`matcher.cpp`) where `(*it1).distance <= cutoff && it1 != end()`
+  dereferenced `end()` whenever all sites in `config_match_list` lay within
+  `cutoff` (triggered on macOS arm64 / Python 3.14 by `cutoff=1.5` on 2D
+  lattices where `range=1` has max distance `sqrt(2) < 1.5`). Applied in the
+  CMake build tree so `third_party/KMCLib/` stays completely untouched.
 - **Backend containers, runtime guards & CLI/scripts**: `_StdVector` rejects
   `bool` and negative sizes; replaced production `assert` statements with
   explicit `Error` / `TypeError` checks; `cli` writes analysis tables in UTF-8

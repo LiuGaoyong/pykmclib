@@ -46,9 +46,11 @@ src/pykmclib/core/backend/
 | `OnTheFlyMSD(const Configuration&, ...)` | `py::keep_alive<1, 2>()` |
 | `interactions()` / `configuration()` / `latticeMap()` / `rateCalculator()` / `processes()` | `py::return_value_policy::reference_internal` |
 
-### 2.4 Linux `manylinux_2_28` 符号兼容垫片
+### 2.4 Linux `manylinux_2_28` 符号兼容垫片与构建期安全补丁
 
 上游 `random.cpp` 调用 `std::random_device::entropy()` 引入了超出 `manylinux_2_28` 上限的 `GLIBCXX_3.4.25` 符号。发布 Linux wheel 时传入 `-DKMC_PORTABLE_LINUX_WHEEL=ON`，通过 `--wrap=_ZNKSt13random_device13_M_getentropyEv` 重定向至 `cxx/compat/random_device_entropy.cpp`（返回 32 bit 熵值以保持 `Backend.DEVICE` 可用）。
+
+此外，上游 `hash.cpp`（`hashCustomRateInput`）与 `matcher.cpp`（`Matcher::updateSingleRate`）存在 `while ( (*it1).distance <= cutoff && it1 != config_match_list.end())` 越界读缺陷：当匹配列表所有格点均位于 `cutoff` 内时（例如二维六方晶格 `cutoff=1.5`，`range=1` 最大距离 $\sqrt{2} < 1.5$），会先解引用 `end()` 再判尾导致堆越界读甚至 `SIGSEGV`。为保持 `third_party/KMCLib/` 零改动，`cxx/CMakeLists.txt` 在构建目录生成副本并交换短路判断顺序（`it1 != config_match_list.end() && (*it1).distance <= cutoff`）后参与编译。
 
 ## 3. 上游测试已知跳过项
 

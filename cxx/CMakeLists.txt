@@ -63,6 +63,40 @@ endif()
 file(GLOB KMC_SOURCES CONFIGURE_DEPENDS "${KMC_ROOT}/src/*.cpp")
 list(SORT KMC_SOURCES)
 
+# Upstream out-of-bounds read fix (applied in the build tree so third_party/
+# remains untouched): both hash.cpp (hashCustomRateInput) and matcher.cpp
+# (Matcher::updateSingleRate) evaluate
+#   `(*it1).distance <= cutoff && it1 != config_match_list.end()`
+# which dereferences `config_match_list.end()` whenever every site in the match
+# list lies within `cutoff` (e.g. a 2D hexagonal lattice with cutoff=1.5 where
+# range=1 has max distance sqrt(2) < 1.5). Swapping the operands prevents the
+# heap buffer over-read / SIGSEGV across Linux, macOS, and Windows.
+function(kmc_patch_matchlist_loop filename)
+  set(_src "${KMC_ROOT}/src/${filename}")
+  set(_dst "${KMC_GEN_DIR}/${filename}")
+  file(READ "${_src}" _content)
+  set(_bug "while ( (*it1).distance <= cutoff && it1 != config_match_list.end())")
+  set(_fix "while ( it1 != config_match_list.end() && (*it1).distance <= cutoff)")
+  string(REPLACE "${_bug}" "${_fix}" _patched "${_content}")
+  set(_write ON)
+  if(EXISTS "${_dst}")
+    file(READ "${_dst}" _existing)
+    if(_existing STREQUAL _patched)
+      set(_write OFF)
+    endif()
+  endif()
+  if(_write)
+    file(WRITE "${_dst}" "${_patched}")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_src}")
+  list(REMOVE_ITEM KMC_SOURCES "${_src}")
+  list(APPEND KMC_SOURCES "${_dst}")
+  set(KMC_SOURCES "${KMC_SOURCES}" PARENT_SCOPE)
+endfunction()
+
+kmc_patch_matchlist_loop("hash.cpp")
+kmc_patch_matchlist_loop("matcher.cpp")
+
 add_library(kmc_core STATIC ${KMC_SOURCES} "${MD5_DIR}/externals/md5.c")
 set_source_files_properties("${MD5_DIR}/externals/md5.c" PROPERTIES LANGUAGE CXX)
 

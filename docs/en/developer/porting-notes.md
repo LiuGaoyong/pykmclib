@@ -46,9 +46,11 @@ All added without editing a single line under `third_party/KMCLib/`:
 | `OnTheFlyMSD(const Configuration&, ...)` | `py::keep_alive<1, 2>()` |
 | `interactions()` / `configuration()` / `latticeMap()` / `rateCalculator()` / `processes()` | `py::return_value_policy::reference_internal` |
 
-### 2.4 Linux `manylinux_2_28` Portability Shim
+### 2.4 Linux `manylinux_2_28` Portability Shim & Build-Time Safety Patches
 
 Upstream `random.cpp` calls `std::random_device::entropy()`, which references `GLIBCXX_3.4.25` (exceeding `manylinux_2_28`'s `GLIBCXX_3.4.24` ceiling). Published Linux wheels pass `-DKMC_PORTABLE_LINUX_WHEEL=ON`, linking `--wrap=_ZNKSt13random_device13_M_getentropyEv` to `cxx/compat/random_device_entropy.cpp` (returning 32 bits of entropy so `Backend.DEVICE` remains enabled).
+
+Additionally, upstream `hash.cpp` (`hashCustomRateInput`) and `matcher.cpp` (`Matcher::updateSingleRate`) evaluate `while ( (*it1).distance <= cutoff && it1 != config_match_list.end())`, dereferencing `end()` whenever every site in the match list falls inside `cutoff` (for example a 2D hexagonal lattice with `cutoff=1.5`, where `range=1` has maximum distance $\sqrt{2} < 1.5$). To keep `third_party/KMCLib/` completely untouched, `cxx/CMakeLists.txt` applies a build-tree copy of those two files with the short-circuit operands swapped (`it1 != config_match_list.end() && (*it1).distance <= cutoff`).
 
 ## 3. Known Failures in Upstream Unit Tests
 
