@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
 import sys
 import warnings
@@ -155,12 +156,11 @@ def mpi_info() -> MPIInfo:
 
 def _import_mpi4py() -> Any:
     try:
-        from mpi4py import MPI
+        return importlib.import_module("mpi4py.MPI")
     except (ImportError, OSError) as exc:
         raise Error(
             f"Failed to import mpi4py.MPI ({exc}).\n{_INSTALL_HINT}"
         ) from exc
-    return MPI
 
 
 def _validate_communicator(comm: Any) -> None:

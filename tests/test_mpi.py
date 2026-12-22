@@ -365,7 +365,7 @@ def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
     reason="Requires running under mpiexec / mpirun with >= 2 ranks",
 )
 def test_multiprocess_auto_activation_and_bit_for_bit_equivalence(tmp_path):
-    from mpi4py import MPI
+    MPI = pytest.importorskip("mpi4py.MPI")
 
     world = MPI.COMM_WORLD
     info = mpi_info()
@@ -458,7 +458,7 @@ def test_multiprocess_auto_activation_and_bit_for_bit_equivalence(tmp_path):
     reason="Sub-communicator test requires multi-process bridge MPI",
 )
 def test_multiprocess_subcommunicator_hybrid_parallelism():
-    from mpi4py import MPI
+    MPI = pytest.importorskip("mpi4py.MPI")
 
     world = MPI.COMM_WORLD
     rank = world.Get_rank()
