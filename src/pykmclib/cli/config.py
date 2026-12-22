@@ -70,6 +70,7 @@ _YAML12Loader.yaml_implicit_resolvers = {
         if tag
         not in {
             "tag:yaml.org,2002:bool",
+            "tag:yaml.org,2002:int",
             "tag:yaml.org,2002:float",
             "tag:yaml.org,2002:timestamp",
         }
@@ -80,6 +81,11 @@ _YAML12Loader.add_implicit_resolver(
     "tag:yaml.org,2002:bool",
     re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
     list("tTfF"),
+)
+_YAML12Loader.add_implicit_resolver(
+    "tag:yaml.org,2002:int",
+    re.compile(r"^(?:[-+]?[0-9][0-9_]*|0o[0-7_]+|0x[0-9a-fA-F_]+)$"),
+    list("-+0123456789"),
 )
 _YAML12Loader.add_implicit_resolver(
     "tag:yaml.org,2002:float",
@@ -95,6 +101,26 @@ _YAML12Loader.add_implicit_resolver(
     ),
     list("-+0123456789."),
 )
+
+
+def _construct_yaml12_int(
+    loader: yaml.SafeLoader, node: yaml.ScalarNode
+) -> int:
+    text = str(loader.construct_scalar(node)).replace("_", "")
+    sign = 1
+    if text.startswith("-"):
+        sign = -1
+        text = text[1:]
+    elif text.startswith("+"):
+        text = text[1:]
+    if text.startswith(("0x", "0X")):
+        return sign * int(text[2:], 16)
+    if text.startswith(("0o", "0O")):
+        return sign * int(text[2:], 8)
+    return sign * int(text, 10)
+
+
+_YAML12Loader.add_constructor("tag:yaml.org,2002:int", _construct_yaml12_int)
 
 
 def _loads_toml(text: str) -> dict[str, Any]:
@@ -479,15 +505,44 @@ def load_config(
     if config is not None and selected_model is not None:
         raise Error("Cannot specify both a direct config file and 'model=...'.")
 
+    overlay: dict[str, Any] | None = None
     if config is not None:
         overlay = load_file(config)
         overlay.pop("defaults", None)
-        cfg = deep_merge(cfg, overlay)
     elif selected_model is not None:
         model_file = _resolve_model_file(selected_model, resolved_config_dir)
         overlay = load_file(model_file)
         overlay.pop("defaults", None)
+
+    if overlay is not None:
+        overlay_ctrl = overlay.get("control")
+        if (
+            isinstance(overlay_ctrl, Mapping)
+            and overlay_ctrl.get("dump_time_interval") is not None
+            and "dump_interval" not in overlay_ctrl
+            and isinstance(cfg.get("control"), dict)
+        ):
+            # Clear the packaged default dump_interval so files (especially
+            # TOML, which has no null literal) can opt into dump_time_interval.
+            cfg["control"]["dump_interval"] = None
         cfg = deep_merge(cfg, overlay)
+
+    override_keys = {key for key, _ in remaining_overrides}
+    if isinstance(cfg.get("control"), dict):
+        if (
+            "control.dump_time_interval" in override_keys
+            and "control.dump_interval" not in override_keys
+        ):
+            for k, v in remaining_overrides:
+                if k == "control.dump_time_interval" and v is not None:
+                    cfg["control"]["dump_interval"] = None
+        elif (
+            "control.dump_interval" in override_keys
+            and "control.dump_time_interval" not in override_keys
+        ):
+            for k, v in remaining_overrides:
+                if k == "control.dump_interval" and v is not None:
+                    cfg["control"]["dump_time_interval"] = None
 
     for key, value in remaining_overrides:
         apply_override(cfg, key, value)

@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from pykmclib import (
+    Error,
     KMCAnalysisPlugin,
     KMCConfiguration,
     KMCControlParameters,
@@ -43,7 +44,9 @@ from pykmclib import (
     KMCLatticeModel,
     KMCProcess,
     KMCUnitCell,
+    MPICommons,
 )
+from pykmclib.core.backend._backend import Configuration as _ExtConfiguration
 
 # Physical constants.
 BOLTZMANN_EV = 8.617333262e-5  # eV / K
@@ -149,6 +152,12 @@ def process_table(temperature=600.0, p_co=7.0, p_o2=1.0):
     :param p_co: partial pressure of CO in atm.
     :param p_o2: partial pressure of O2 in atm.
     """
+    if float(temperature) <= 0.0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
+    if float(p_co) <= 0.0 or float(p_o2) <= 0.0:
+        raise ValueError(
+            f"partial pressures p_co and p_o2 must be positive (got {p_co}, {p_o2})"
+        )
     kt = BOLTZMANN_EV * temperature
     # k_B T / h, about 1.25e13 per second at 600 K.
     attempt_frequency = kt / PLANCK_EV
@@ -233,6 +242,11 @@ def build_configuration(cells_across=10, cells_along=10, bridge="O", cus="E"):
     :param bridge: what the bridge sites hold at the start: "E", "O" or "CO".
     :param cus: what the cus sites hold at the start.
     """
+    if cells_across < 3 or cells_along < 3:
+        raise ValueError(
+            "cells_across and cells_along must be >= 3 so periodic nearest "
+            f"neighbours are distinct (got {cells_across} x {cells_along})"
+        )
     unit_cell = KMCUnitCell(
         cell_vectors=[
             [CELL_ACROSS, 0.0, 0.0],
@@ -286,6 +300,7 @@ class TurnoverFrequency(KMCAnalysisPlugin):
     """Count the reaction events: the CO2 formed per site and second.
 
     :param skip_steps: leave out this many steps at the start of the run.
+    :param block_steps: number of measured steps per averaging block.
     """
 
     def __init__(self, skip_steps=0, block_steps=25_000):
@@ -300,35 +315,59 @@ class TurnoverFrequency(KMCAnalysisPlugin):
         self.counts = dict.fromkeys(REACTIONS, 0)
         self.start_time = self.end_time = 0.0
         self.sites = 1
+        self._cpp_config = None
+        self._last_step = 0
         self._block_start_time = 0.0
         self._block_step_count = 0
         self._block_events = 0
-        self.block_tofs = []
+        self.block_events = []
+        self.block_durations = []
 
     def setup(self, step, time, configuration):
-        self.start_time = self.end_time = self._block_start_time = time
+        cpp_config = configuration._backend()
+        self._cpp_config = (
+            cpp_config if isinstance(cpp_config, _ExtConfiguration) else None
+        )
+        self.counts = dict.fromkeys(REACTIONS, 0)
+        self._last_step = int(step)
+        self.start_time = self.end_time = self._block_start_time = float(time)
         self.sites = len(configuration.sites())
         self._block_step_count = 0
         self._block_events = 0
-        self.block_tofs = []
+        self.block_events = []
+        self.block_durations = []
 
     def registerStep(self, step, time, configuration):
-        if step <= self.skip_steps:
-            self.start_time = self.end_time = self._block_start_time = time
+        cur_step = int(step)
+        if cur_step - self._last_step != 1:
+            raise Error(
+                "TurnoverFrequency requires analysis_interval=1 so every KMC "
+                f"step is observed (jumped from step {self._last_step} to {cur_step})."
+            )
+        self._last_step = cur_step
+        now = float(time)
+        if cur_step <= self.skip_steps:
+            self.start_time = self.end_time = self._block_start_time = now
             return
         # The configuration remembers which process was executed in the latest
         # step.
-        kind = self.kind.get(configuration.latestEventProcess())
+        proc = (
+            _ExtConfiguration.latestEventProcess(self._cpp_config)
+            if self._cpp_config is not None
+            else int(configuration.latestEventProcess())
+        )
+        kind = self.kind.get(proc)
         if kind is not None:
             self.counts[kind] += 1
             self._block_events += 1
-        self.end_time = time
+        self.end_time = now
         self._block_step_count += 1
         if self._block_step_count >= self.block_steps:
-            dt = time - self._block_start_time
+            dt = now - self._block_start_time
             if dt > 0.0:
-                self.block_tofs.append(self._block_events / (self.sites * dt))
-            self._block_start_time = time
+                self.block_events.append(self._block_events)
+                self.block_durations.append(dt)
+            self._block_start_time = now
             self._block_step_count = 0
             self._block_events = 0
 
@@ -340,10 +379,27 @@ class TurnoverFrequency(KMCAnalysisPlugin):
         return sum(self.counts.values()) / (self.sites * elapsed)
 
     def tof_error(self):
-        """Block-averaged standard error of the TOF (falls back to Poisson)."""
-        if len(self.block_tofs) >= 2:
-            values = np.asarray(self.block_tofs, dtype=float)
-            return float(values.std(ddof=1) / math.sqrt(len(values)))
+        """Ratio-estimator block standard error of the TOF (falls back to Poisson).
+
+        Because equal-step blocks span unequal physical times ``dt_b`` in stiff
+        catalytic kMC (varying by >20x near the active-state onset), uses the
+        exact delta-method variance of ``sum(N_b) / (S * sum(dt_b))`` rather
+        than an unweighted standard deviation of per-block rates.
+        """
+        if len(self.block_events) >= 2:
+            counts = np.asarray(self.block_events, dtype=float)
+            durations = np.asarray(self.block_durations, dtype=float)
+            total_dt = float(np.sum(durations))
+            if total_dt > 0.0:
+                n_blk = len(counts)
+                r_hat = float(np.sum(counts)) / (self.sites * total_dt)
+                residuals = counts - self.sites * r_hat * durations
+                return float(
+                    math.sqrt(
+                        (n_blk / (n_blk - 1.0)) * float(np.sum(residuals**2))
+                    )
+                    / (self.sites * total_dt)
+                )
         events = sum(self.counts.values())
         return self.tof() / math.sqrt(events) if events else 0.0
 
@@ -356,6 +412,8 @@ class TurnoverFrequency(KMCAnalysisPlugin):
         }
 
     def printResults(self, stream=sys.stdout):
+        if not MPICommons.isMaster():
+            return
         elapsed = self.end_time - self.start_time
         stream.write(f"elapsed time: {elapsed:.6e} s\n")
         stream.write(f"TOF: {self.tof():.6e} CO2 per site and second\n")
@@ -374,30 +432,64 @@ class SiteOccupation(KMCAnalysisPlugin):
     """
 
     def __init__(self, sampling_interval=100, skip_steps=0):
-        self.sampling_interval = int(sampling_interval)
+        super().__init__()
+        self.sampling_interval = max(1, int(sampling_interval))
         self.skip_steps = int(skip_steps)
         # One row per kind of site, one column per species.
         self.weights = np.zeros((2, len(SPECIES)))
         self._sample = None
+        self._sample_step = None
         self._time = 0.0
+        self._species_codes = None
 
     def setup(self, step, time, configuration):
+        self.weights = np.zeros((2, len(SPECIES)))
         self._sample = None
+        self._sample_step = None
+        self._time = float(time)
+        if hasattr(configuration, "species_index"):
+            self._species_codes = tuple(
+                configuration.species_index(name) for name in SPECIES
+            )
+        else:
+            self._species_codes = None
 
     def registerStep(self, step, time, configuration):
+        cur_step = int(step)
         if self._sample is not None:
-            # The sampled state lasted from the previous step until this one.
-            self.weights += self._sample * (time - self._time)
+            # The sampled state lasted from the previous step until this one
+            # (requires analysis_interval == 1).
+            if self._sample_step is None or cur_step - self._sample_step != 1:
+                raise Error(
+                    "SiteOccupation requires analysis_interval=1 so each "
+                    "sampled state's residence time can be measured "
+                    f"(jumped from step {self._sample_step} to {cur_step})."
+                )
+            self.weights += self._sample * (float(time) - self._time)
             self._sample = None
-        if step > self.skip_steps and step % self.sampling_interval == 0:
+            self._sample_step = None
+        if (
+            cur_step > self.skip_steps
+            and cur_step % self.sampling_interval == 0
+        ):
             # One row per cell: what its bridge and its cus site hold.
-            types = np.array(configuration.types()).reshape(-1, 2)
             sample = np.zeros_like(self.weights)
-            for site in (BRIDGE, CUS):
-                for column, name in enumerate(SPECIES):
-                    sample[site, column] = np.mean(types[:, site] == name)
+            if self._species_codes is not None and hasattr(
+                configuration, "type_indices"
+            ):
+                codes = configuration.type_indices().reshape(-1, 2)
+                for site in (BRIDGE, CUS):
+                    col = codes[:, site]
+                    for column, code in enumerate(self._species_codes):
+                        sample[site, column] = np.mean(col == code)
+            else:
+                types = np.array(configuration.types()).reshape(-1, 2)
+                for site in (BRIDGE, CUS):
+                    for column, name in enumerate(SPECIES):
+                        sample[site, column] = np.mean(types[:, site] == name)
             self._sample = sample
-            self._time = time
+            self._sample_step = cur_step
+            self._time = float(time)
 
     def occupation(self):
         """A dict ``{(site, species): fraction}``, keys like ("cus", "CO")."""
@@ -415,6 +507,8 @@ class SiteOccupation(KMCAnalysisPlugin):
         }
 
     def printResults(self, stream=sys.stdout):
+        if not MPICommons.isMaster():
+            return
         for (site, name), fraction in self.occupation().items():
             stream.write(f"{name:>3s} on {site:>3s}: {fraction:.6f}\n")
 
@@ -455,7 +549,7 @@ def simulate(
     # stopped.
     run(analysis=None, seed=seed)
     turnover = TurnoverFrequency(block_steps=max(1, steps // 10))
-    occupation = SiteOccupation()
+    occupation = SiteOccupation(sampling_interval=max(1, min(100, steps // 10)))
     run(analysis=[turnover, occupation], seed=seed + 1)
     return turnover, occupation
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -41,8 +42,10 @@ class TimeLimitBreaker(KMCBreakerPlugin):
         ):
             raise Error("The 'max_time' parameter must be a positive number.")
         limit = float(max_time)
-        if limit <= 0.0:
-            raise Error("The 'max_time' parameter must be positive.")
+        if not math.isfinite(limit) or limit <= 0.0:
+            raise Error(
+                "The 'max_time' parameter must be a finite positive number."
+            )
         if (
             isinstance(interval, bool)
             or not isinstance(interval, (int, np.integer))
@@ -55,6 +58,11 @@ class TimeLimitBreaker(KMCBreakerPlugin):
         self._triggered = False
         self._stop_step: int | None = None
         self._stop_time: float | None = None
+
+    def setup(self, step: int, time: float, configuration: Any) -> None:
+        self._triggered = False
+        self._stop_step = None
+        self._stop_time = None
 
     @property
     def max_time(self) -> float:
@@ -86,3 +94,9 @@ class TimeLimitBreaker(KMCBreakerPlugin):
             self._stop_time = float(time)
             return True
         return False
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(max_time={self._max_time:.6g}, "
+            f"interval={self._interval}, triggered={self._triggered})"
+        )

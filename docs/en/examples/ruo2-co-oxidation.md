@@ -29,8 +29,8 @@ $T = 600\text{ K}$, $p(\text{O}_2) = 1\text{ atm}$, $10 \times 10$ unit cells (2
 
 ![RuO2(110) TOF and sublattice occupations vs p(CO)](../assets/figures/ruo2_co_oxidation.png)
 
-!!! note "Block-Averaged Error Estimation"
-    Near the active-state onset ($p(\text{CO}) = 4\text{ atm}$), surface-coverage fluctuations create correlated reaction bursts. Dividing the measurement window into 10 blocks gives an honest TOF uncertainty ($\pm 8.3 \times 10^2$) rather than the severely understated naive Poisson estimate ($\pm 29$).
+!!! note "Ratio-Estimator Block Error Estimation"
+    Near the active-state onset ($p(\text{CO}) = 4\text{ atm}$), surface-coverage fluctuations create correlated reaction bursts and cause equal-step blocks to span >20× different physical durations $\Delta t_b$. Using the exact delta-method ratio-estimator standard error for $\sum N_b / (S \sum \Delta t_b)$ yields an unbiased TOF uncertainty ($\pm 2.5 \times 10^2$), avoiding both the understated naive Poisson bound ($\pm 29$) and the distorted unweighted per-block rate variance ($\pm 8.3 \times 10^2$).
 
 ## Running the Example
 

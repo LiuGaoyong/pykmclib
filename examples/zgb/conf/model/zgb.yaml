@@ -20,12 +20,13 @@ model:
 control:
   number_of_steps: 200000
   dump_interval: 20000
+  analysis_interval: 1
   seed: 2014
 
 analysis:
-  # The number of particles of each type, averaged over blocks of 5 time
-  # units; written to analysis_0_Composition.txt.
-  - _target_: pykmclib.Composition
+  # Residence-time-weighted counts of each species averaged over blocks of 5
+  # time units; written to analysis_0_TimeAveragedComposition.txt.
+  - _target_: pykmclib.TimeAveragedComposition
     time_interval: 5.0
   # The CO2 production rate over the second half of the run; written to
   # analysis_1_EventCounter.txt.

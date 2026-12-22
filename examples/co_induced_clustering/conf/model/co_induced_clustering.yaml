@@ -26,6 +26,7 @@ model:
 control:
   number_of_steps: 5000000    # an upper bound: the breaker ends the run
   dump_interval: 5000000
+  analysis_interval: 200
   seed: 2023
 
 # The ejected fraction, the CO per ejected atom and the cluster sizes every

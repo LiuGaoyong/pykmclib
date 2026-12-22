@@ -24,6 +24,7 @@ model:
 control:
   number_of_steps: 500000
   dump_interval: 50000
+  analysis_interval: 1
   seed: 2006
 
 # Both analyses leave out the first half of the run, in which the surface

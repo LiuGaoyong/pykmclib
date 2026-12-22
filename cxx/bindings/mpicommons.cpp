@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "mpicommons.h"
+#include "mpiroutines.h"
 
 #ifdef KMC_MPI_BRIDGE
 #include "mpi_bridge.h"
@@ -24,8 +25,15 @@ void bind_mpicommons(py::module_ &m) {
         .def_static("isMaster", &MPICommons::isMaster, py::arg("comm") = static_cast<int>(MPI_COMM_WORLD));
 #endif
 
-    // Uniform low-level MPI bridge control hooks exposed across all build
-    // configurations (bridge, native, off) so generated type stubs remain stable.
+    // Uniform low-level MPI hooks exposed across all build configurations
+    // (bridge, native, off) so generated type stubs remain stable.
+    m.def(
+        "_bcast_int",
+        [](int value) {
+            distributeToAll(value);
+            return value;
+        },
+        py::arg("value"));
 #ifdef KMC_MPI_BRIDGE
     m.def("_mpi_backend_kind", []() { return std::string("bridge"); });
     m.def("_mpi_bridge_active", &kmc_mpi_bridge_is_active);

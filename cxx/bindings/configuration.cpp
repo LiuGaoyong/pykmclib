@@ -117,14 +117,20 @@ void bind_configuration(py::module_ &m) {
                      const int size = bucket.size();
                      std::int32_t found = -1;
                      int total = 0;
+                     int nonzero = 0;
                      for (int j = 0; j < size; ++j) {
                          const int count = bucket[j];
+                         if (count < 0) {
+                             throw py::value_error(
+                                 "siteTypeIndices() encountered a negative species count in site bucket");
+                         }
                          if (count != 0) {
                              total += count;
+                             nonzero += 1;
                              found = static_cast<std::int32_t>(j);
                          }
                      }
-                     if (total != 1 || found < 0) {
+                     if (nonzero != 1 || total != 1 || found < 0) {
                          throw py::value_error(
                              "siteTypeIndices() requires single-occupancy configurations (one particle per site)");
                      }

@@ -38,7 +38,7 @@ SCRIPTS = {
 
 # Example -> overrides that shrink the model of its CLI configuration.
 CONFIGURATIONS = {
-    "ising": ["model.configuration.size=10", "control.analysis_interval=100"],
+    "ising": ["model.configuration.size=10"],
     "diffusion_3d": ["model.configuration.size=4"],
     "zgb": ["model.configuration.size=8"],
     "ruo2_co_oxidation": [
@@ -312,3 +312,183 @@ def test_clustering_hop_rates_satisfy_detailed_balance():
         assert k_fwd / k_bwd == pytest.approx(expected_ratio, rel=1e-9)
         checked += 1
     assert checked >= 25
+
+    # Also verify exact detailed balance for CO adsorption & desorption:
+    # k_ads / k_des == q * exp(-(E(CuCO) - E(Cu) - mu_CO) / kT).
+    ads_des_rates: dict[tuple[int, int, str], float] = {}
+
+    class RecordingAdsDes(model.rate_calculator(ejection=False)):
+        def rate(self, coords, before, after, constant, number, where):
+            value = super().rate(coords, before, after, constant, number, where)
+            kind = self.kinds[number]
+            if kind in ("adsorption", "desorption"):
+                ads_des_rates[
+                    (round(where[0]) % n, round(where[1]) % n, kind)
+                ] = value
+            return value
+
+    def ads_des_site_rates(g):
+        lattice = model.build_configuration(size=n).lattice()
+        configuration = KMCConfiguration(
+            lattice=lattice,
+            types=g.ravel().tolist(),
+            possible_types=list(model.SPECIES),
+        )
+        interactions = model.build_interactions(ejection=False)
+        interactions.setRateCalculator(rate_calculator=RecordingAdsDes)
+        ads_des_rates.clear()
+        KMCLatticeModel(configuration, interactions).run(
+            KMCControlParameters(number_of_steps=0, dump_interval=1),
+            quiet=True,
+        )
+        return dict(ads_des_rates)
+
+    mu_co = model.chemical_potential_co(
+        model.ClusteringRateCalculator.temperature,
+        model.ClusteringRateCalculator.pressure,
+    )
+    q_co = model.ClusteringRateCalculator.adsorbed_co_partition_function
+    checked_co = 0
+    for (i, j, kind), k_ads in list(ads_des_site_rates(grid).items()):
+        if kind != "adsorption":
+            continue
+        adsorbed = grid.copy()
+        adsorbed[i, j] = "CuCO"
+        k_des = ads_des_site_rates(adsorbed)[(i, j, "desorption")]
+        expected_eq = q_co * math.exp(
+            -(energy(adsorbed) - energy(grid) - mu_co) / kt
+        )
+        assert k_ads / k_des == pytest.approx(expected_eq, rel=1e-9)
+        checked_co += 1
+        if checked_co >= 15:
+            break
+    assert checked_co >= 10
+
+
+def test_ising_cpp_matches_python_bit_for_bit():
+    """Built-in C++ IsingTestCalculator reproduces Python IsingRateCalculator at kT/J=1."""
+    from pykmclib import KMCControlParameters, KMCLatticeModel
+
+    model_mod = load("ising")
+    cfg_py = model_mod.build_configuration(size=8, seed=7)
+    inter_py = model_mod.build_interactions()
+    inter_py.setRateCalculator(model_mod.IsingRateCalculator, kbt_over_j=1.0)
+    m_py = KMCLatticeModel(cfg_py, inter_py)
+    m_py.run(
+        KMCControlParameters(number_of_steps=2000, dump_interval=2000, seed=7),
+        quiet=True,
+    )
+
+    cfg_cpp = model_mod.build_configuration(size=8, seed=7)
+    inter_cpp = model_mod.build_interactions()
+    inter_cpp.setRateCalculator(rate_calculator="IsingTestCalculator")
+    m_cpp = KMCLatticeModel(cfg_cpp, inter_cpp)
+    m_cpp.run(
+        KMCControlParameters(number_of_steps=2000, dump_interval=2000, seed=7),
+        quiet=True,
+    )
+
+    assert m_cpp.simulation_time == pytest.approx(
+        m_py.simulation_time, rel=1e-12, abs=1e-12
+    )
+    assert cfg_cpp.types() == cfg_py.types()
+
+
+def test_scientific_example_invariants():
+    """Regression checks for analytical formulas, ratio-estimator SE, and guards."""
+    import math
+
+    import numpy as np
+
+    d1 = load("diffusion_1d")
+    with pytest.raises(ValueError, match=">= 3"):
+        d1.build_configuration(n_sites=2)
+
+    d3 = load("diffusion_3d")
+    assert d3.sc_correlation_factor(0.0) == pytest.approx(1.0)
+    assert d3.sc_correlation_factor(1.0) == pytest.approx(0.653109)
+    assert d3.sc_correlation_factor(0.4) == pytest.approx(0.8828, abs=1e-3)
+    with pytest.raises(ValueError, match="even integer >= 4"):
+        d3.build_configuration(size=2)
+
+    ising = load("ising")
+    with pytest.raises(ValueError, match=">= 3"):
+        ising.build_configuration(size=2)
+
+    zgb = load("zgb")
+    with pytest.raises(ValueError, match=">= 3"):
+        zgb.build_configuration(size=2)
+
+    ruo2 = load("ruo2_co_oxidation")
+    with pytest.raises(ValueError, match=">= 3"):
+        ruo2.build_configuration(cells_across=2, cells_along=4)
+    # SiteOccupation raises Error instead of silently returning all zeros when
+    # analysis_interval > 1.
+    from pykmclib import Error as KMCError
+    from pykmclib import KMCControlParameters, KMCLatticeModel
+
+    r_cfg = ruo2.build_configuration(cells_across=4, cells_along=4)
+    r_inter = ruo2.build_interactions(temperature=600.0, p_co=7.0, p_o2=1.0)
+    with pytest.raises(KMCError, match="analysis_interval=1"):
+        KMCLatticeModel(r_cfg, r_inter).run(
+            KMCControlParameters(
+                number_of_steps=10,
+                dump_interval=10,
+                analysis_interval=2,
+                seed=1,
+            ),
+            analysis=[ruo2.SiteOccupation(sampling_interval=2, skip_steps=0)],
+            quiet=True,
+        )
+    # Verify exact ratio-estimator delta-method SE for unequal block durations.
+    tf = ruo2.TurnoverFrequency()
+    tf.sites = 100
+    tf.block_events = [10, 90]
+    tf.block_durations = [1.0, 9.0]
+    # Constant true rate R = 0.1 across unequal durations -> zero residual SE!
+    assert tf.tof_error() == pytest.approx(0.0, abs=1e-15)
+    tf.block_events = [0, 100]
+    tf.block_durations = [1.0, 1.0]
+    # Equal durations -> matches std(ddof=1)/sqrt(2) = (1.0 / sqrt(2)) / sqrt(2) = 0.5.
+    assert tf.tof_error() == pytest.approx(0.5, rel=1e-12)
+    # Unequal durations with different rates: R_hat = 100 / (100 * 10) = 0.1.
+    tf.block_events = [0, 100]
+    tf.block_durations = [9.0, 1.0]
+    r_hat = 100.0 / (100.0 * 10.0)
+    expected_se = math.sqrt(
+        2.0
+        * (
+            (0.0 - 100.0 * r_hat * 9.0) ** 2
+            + (100.0 - 100.0 * r_hat * 1.0) ** 2
+        )
+    ) / (100.0 * 10.0)
+    assert tf.tof_error() == pytest.approx(expected_se, rel=1e-12)
+
+    # Short ruo2 simulate() still collects non-zero site occupations.
+    _, short_occ = ruo2.simulate(p_co=7.0, cells=4, steps=50, seed=1)
+    occ = short_occ.occupation()
+    assert occ["br", "E"] + occ["br", "O"] + occ["br", "CO"] == pytest.approx(
+        1.0, abs=1e-9
+    )
+    assert occ["cus", "E"] + occ["cus", "O"] + occ[
+        "cus", "CO"
+    ] == pytest.approx(1.0, abs=1e-9)
+
+    cic = load("co_induced_clustering")
+    with pytest.raises(ValueError, match=">= 3"):
+        cic.build_configuration(size=2)
+    # Periodic hexagonal wrap-around cluster labelling connects (0,0)-(0,3)-(3,0).
+    grid = np.full((4, 4), "E", dtype=object)
+    grid[0, 0] = "Cu"
+    grid[0, 3] = "CuCO"
+    grid[3, 0] = "Cu"
+    grid[2, 2] = "Cu"
+    labels = cic.label_clusters(grid)
+    sizes = sorted(
+        np.unique(labels[labels >= 0], return_counts=True)[1].tolist()
+    )
+    assert sizes == [1, 3]
+    # relaxation=0.0 works cleanly without crashing.
+    stats, snaps = cic.simulate(size=6, relaxation=0.0, seed=1)
+    assert len(snaps) == 4
+    assert len(stats.times) >= 2

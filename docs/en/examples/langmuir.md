@@ -8,15 +8,15 @@ $$\theta_{\text{eq}} = \frac{K}{1 + K}, \qquad K = \frac{k_{\text{ads}}}{k_{\tex
 
 ## Verification Results
 
-$20 \times 20$ sites, $10^5$ steps per value of $K$, using exact residence-time-weighted block averages (`TimeAveragedCoverage` / `pykmclib.TimeAveragedComposition`):
+$20 \times 20$ sites, $10^5$ steps per value of $K$, using exact residence-time-weighted block averages via the C++-fused `pykmclib.TimeAveragedComposition` plugin:
 
 | $K$ | Coverage (kMC) | Exact Langmuir | Deviation |
 | ---: | :---: | ---: | ---: |
 | 0.10 | $0.0911 \pm 0.0005$ | 0.0909 | $+0.0002$ |
 | 0.25 | $0.1989 \pm 0.0009$ | 0.2000 | $-0.0011$ |
-| 0.50 | $0.3334 \pm 0.0013$ | 0.3333 | $+0.0001$ |
+| 0.50 | $0.3333 \pm 0.0013$ | 0.3333 | $-0.0000$ |
 | 1.00 | $0.5015 \pm 0.0014$ | 0.5000 | $+0.0015$ |
-| 2.00 | $0.6691 \pm 0.0013$ | 0.6667 | $+0.0024$ |
+| 2.00 | $0.6693 \pm 0.0013$ | 0.6667 | $+0.0026$ |
 | 4.00 | $0.7996 \pm 0.0009$ | 0.8000 | $-0.0004$ |
 | 10.0 | $0.9099 \pm 0.0005$ | 0.9091 | $+0.0009$ |
 

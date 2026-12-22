@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from typing import IO, Any
 
@@ -30,6 +31,10 @@ class Composition(_CoreComposition):
 
     def __init__(self, time_interval: float | None = None) -> None:
         resolved = coerce_float(time_interval)
+        if isinstance(resolved, float) and not math.isfinite(resolved):
+            raise Error(
+                "The 'time_interval' parameter must be a finite positive number."
+            )
         super().__init__(time_interval=resolved)
         self._time_interval = 1.0 if resolved is None else float(resolved)
 
@@ -53,8 +58,10 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         ):
             raise Error("The 'time_interval' parameter must be a number.")
         interval = float(time_interval)
-        if interval <= 0.0:
-            raise Error("The 'time_interval' parameter must be positive.")
+        if not math.isfinite(interval) or interval <= 0.0:
+            raise Error(
+                "The 'time_interval' parameter must be a finite positive number."
+            )
         self._time_interval = interval
         self._type_names: list[str] = []
         self._n_types = 0
@@ -136,6 +143,62 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         else:
             self._prev_counts = list(configuration.particlesPerType())
 
+    def _export_cpp_state(
+        self,
+    ) -> tuple[
+        float,
+        float,
+        list[int],
+        float,
+        float,
+        list[float],
+        float,
+        list[float],
+    ]:
+        if (
+            self._prev_counts is None
+            or self._block_weighted is None
+            or self._total_weighted is None
+        ):
+            raise Error(
+                "TimeAveragedComposition.setup() must be called before stepping."
+            )
+        return (
+            self._time_interval,
+            self._prev_time,
+            self._prev_counts,
+            self._block_start,
+            self._block_time,
+            self._block_weighted,
+            self._total_time,
+            self._total_weighted,
+        )
+
+    def _import_cpp_state(self, state: tuple[Any, ...]) -> None:
+        (
+            prev_time,
+            prev_counts,
+            block_start,
+            block_time,
+            block_weighted,
+            total_time,
+            total_weighted,
+            new_blocks,
+            new_durations,
+            new_mid_times,
+        ) = state
+        self._prev_time = float(prev_time)
+        self._prev_counts = list(prev_counts)
+        self._block_start = float(block_start)
+        self._block_time = float(block_time)
+        self._block_weighted = list(block_weighted)
+        self._total_time = float(total_time)
+        self._total_weighted = list(total_weighted)
+        if new_blocks:
+            self._blocks.extend(new_blocks)
+            self._block_durations.extend(new_durations)
+            self._block_mid_times.extend(new_mid_times)
+
     def finalize(self) -> None:
         pass
 
@@ -172,7 +235,16 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         return self.block_counts(species) / float(self._n_sites)
 
     def mean_counts(self, *, skip_blocks: int = 0) -> dict[str, float]:
-        """Time-weighted mean particle count per species after ``skip_blocks``."""
+        """Time-weighted mean particle count per species after ``skip_blocks``.
+
+        Includes the trailing partial block (if any) so no simulated time after
+        the skipped warm-up blocks is discarded.
+        """
+        if isinstance(skip_blocks, bool) or not isinstance(
+            skip_blocks, (int, np.integer)
+        ):
+            raise TypeError("skip_blocks must be a non-negative integer")
+        skip_blocks = int(skip_blocks)
         if skip_blocks < 0:
             raise ValueError("skip_blocks must be non-negative")
         if skip_blocks > 0 and skip_blocks >= len(self._blocks):
@@ -180,13 +252,7 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
                 f"skip_blocks ({skip_blocks}) must be less than "
                 f"n_blocks ({len(self._blocks)})"
             )
-        if self._blocks and skip_blocks < len(self._blocks):
-            blocks = np.asarray(self._blocks[skip_blocks:], dtype=float)
-            weights = np.asarray(
-                self._block_durations[skip_blocks:], dtype=float
-            )
-            means = np.average(blocks, axis=0, weights=weights)
-        elif (
+        if (
             skip_blocks == 0
             and self._total_time > 0.0
             and self._total_weighted is not None
@@ -194,6 +260,19 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
             means = np.asarray(self._total_weighted, dtype=float) / float(
                 self._total_time
             )
+        elif self._blocks and skip_blocks < len(self._blocks):
+            blocks = np.asarray(self._blocks[skip_blocks:], dtype=float)
+            weights = np.asarray(
+                self._block_durations[skip_blocks:], dtype=float
+            )
+            integral = np.sum(blocks * weights[:, None], axis=0)
+            total_dur = float(np.sum(weights))
+            if self._block_time > 0.0 and self._block_weighted is not None:
+                integral = integral + np.asarray(
+                    self._block_weighted, dtype=float
+                )
+                total_dur += self._block_time
+            means = integral / total_dur
         elif self._prev_counts is not None:
             means = np.asarray(self._prev_counts, dtype=float)
         else:
@@ -214,14 +293,37 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         }
 
     def std_errors(self, *, skip_blocks: int = 0) -> dict[str, float]:
-        """Standard error of the mean coverage across blocks after ``skip_blocks``."""
+        """Ratio-estimator block standard error of mean coverage after ``skip_blocks``.
+
+        Uses the exact duration-weighted delta-method formula across completed
+        blocks, which reduces identically to ``std(ddof=1) / sqrt(n_blocks)``
+        when all blocks have equal duration and remains unbiased when block
+        durations vary in stiff kMC simulations.
+        """
+        if isinstance(skip_blocks, bool) or not isinstance(
+            skip_blocks, (int, np.integer)
+        ):
+            raise TypeError("skip_blocks must be a non-negative integer")
+        skip_blocks = int(skip_blocks)
         if skip_blocks < 0:
             raise ValueError("skip_blocks must be non-negative")
         selected = self._blocks[skip_blocks:]
         if len(selected) < 2 or self._n_sites <= 0:
             return {name: 0.0 for name in self.species}
         coverages = np.asarray(selected, dtype=float) / float(self._n_sites)
-        sems = np.std(coverages, axis=0, ddof=1) / np.sqrt(len(selected))
+        durations = np.asarray(self._block_durations[skip_blocks:], dtype=float)
+        total_dur = float(np.sum(durations))
+        if total_dur <= 0.0:
+            return {name: 0.0 for name in self.species}
+        n_blk = len(selected)
+        weighted_mean = np.sum(coverages * durations[:, None], axis=0) / (
+            total_dur
+        )
+        residuals = durations[:, None] * (coverages - weighted_mean[None, :])
+        sems = (
+            np.sqrt((n_blk / (n_blk - 1.0)) * np.sum(residuals**2, axis=0))
+            / total_dur
+        )
         return {
             name: float(sems[idx])
             for idx, name in enumerate(self._type_names)
@@ -241,3 +343,21 @@ class TimeAveragedComposition(KMCAnalysisPlugin):
         ):
             values = [mid_time, *(float(block[i]) for i in indices)]
             stream.write(" ".join(f"{val:15.6e}" for val in values) + "\n")
+        if (
+            not self._blocks
+            and self._block_time > 0.0
+            and self._block_weighted is not None
+        ):
+            inv_bt = 1.0 / self._block_time
+            mid_time = self._block_start + 0.5 * self._block_time
+            values = [
+                mid_time,
+                *(float(self._block_weighted[i] * inv_bt) for i in indices),
+            ]
+            stream.write(" ".join(f"{val:15.6e}" for val in values) + "\n")
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(time_interval={self._time_interval:.6g}, "
+            f"n_blocks={self.n_blocks})"
+        )

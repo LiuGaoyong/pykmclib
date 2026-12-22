@@ -46,6 +46,10 @@ RATE_CONSTANT = 1.5  # hops per unit time in each direction
 
 def build_configuration(n_sites=10):
     """A periodic chain of ``n_sites`` sites: one "B" in a sea of "A"."""
+    if n_sites < 3:
+        raise ValueError(
+            f"n_sites must be >= 3 so left and right periodic neighbours are distinct (got {n_sites})"
+        )
     unit_cell = KMCUnitCell(
         cell_vectors=np.array(
             [[LATTICE_CONSTANT, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -67,6 +71,8 @@ def build_configuration(n_sites=10):
 
 def build_interactions(rate_constant=RATE_CONSTANT):
     """Two processes: "B" swaps place with its left or its right neighbour."""
+    if float(rate_constant) <= 0.0:
+        raise ValueError(f"rate_constant must be positive, got {rate_constant}")
     processes = [
         KMCProcess(
             # Local geometry in units of the cell vectors; the first point is
@@ -82,7 +88,7 @@ def build_interactions(rate_constant=RATE_CONSTANT):
     return KMCInteractions(processes=processes, implicit_wildcards=True)
 
 
-def fit_line(times, values, errors):
+def fit_line(times, values, errors, rate_constant=RATE_CONSTANT):
     """Weighted least-squares fit of ``values = slope * times + offset``.
 
     ``OnTheFlyMSD`` estimates the error of every point as a fraction of the
@@ -98,7 +104,7 @@ def fit_line(times, values, errors):
     if len(times) < 3:
         return None
 
-    expected_errors = errors / values * (times + 1.0 / (2.0 * RATE_CONSTANT))
+    expected_errors = errors / values * (times + 1.0 / (2.0 * rate_constant))
     slope, offset = np.polyfit(times, values, 1, w=1.0 / expected_errors)
     return float(slope), float(offset)
 

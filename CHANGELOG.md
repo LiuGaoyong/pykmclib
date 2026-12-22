@@ -5,8 +5,104 @@ All notable releases of `pykmclib` are linked to their corresponding
 
 ## [Unreleased]
 
-### Fixes
+### Performance & Parallel Efficiency
 
+- **C++-fused `TimeAveragedComposition` and `EventCounter` stepping
+  (`cxx/bindings/latticemodel.cpp`, `src/pykmclib/core/model.py`)**:
+  - Added `LatticeModel.runStepsFused()` with precomputed $O(n_{\text{types}})$
+    per-process particle-count deltas, running `TimeAveragedComposition`,
+    `EventCounter`, and `OnTheFlyMSD` (alone or combined) inside C++ with zero
+    per-step Python crossings and bit-for-bit identical results. Speeds up
+    `Langmuir + TimeAveragedComposition` from `1.15 s` (`1.58 s`
+    pre-optimization) to `0.68 s` (**2.33×** speedup, virtually zero overhead
+    vs the bare C++ loop).
+- **Faster Python custom rate callbacks (`cxx/bindings/ratecalculator.cpp`)**:
+  - Added `PyObject_VectorcallMethod` dispatch, per-instance interned species
+    string caching, and direct `rate()` invocation for subclasses that inherit
+    the default `KMCRateCalculatorPlugin.backendRateCallback`, accelerating
+    uncached Python callbacks to **1.51×** vs pre-optimization (`0.374 s` vs
+    `0.565 s`) and multi-replica Ising sweeps by **1.35×**.
+- **Lower-latency MPI bridge (`cxx/compat/mpi_bridge/mpi_bridge.cpp`)**:
+  - Cached bound `comm.Barrier` / `comm.Bcast` / `comm.Allreduce` methods on
+    bridge activation and switched collective calls to positional arguments
+    (eliminating per-step kwargs `dict` allocations), halving 4-core bridge
+    overhead (`0.231 s -> 0.112 s` on 20,000 fixed-rate steps) and lifting
+    4-core single-trajectory cluster-rate speedups to **2.94×–3.63×**
+    (74%–91% efficiency on Apple M2).
+
+### Fixes & Scientific Improvements
+
+- **Core engine & plugin correctness**:
+  - Guarded against zero/non-finite total transition rates in C++
+    (`runSteps`, `runStepsWithMSD`, `runStepsFused`) and Python
+    (`KMCLatticeModel._run_fast`, `step`), raising a clear `Error` instead of
+    hanging forever inside upstream `SimulationTimer::propagateTime(0.0)`.
+  - Validated finite non-negative return values from Python custom rate
+    calculators in C++ (`cxx/bindings/ratecalculator.cpp`), raising
+    `ValueError` on negative, `NaN`, or `inf` rates.
+  - Wired `KMCBreakerPlugin.setup(0, t0, configuration)` before every KMC loop,
+    reset `TimeLimitBreaker` state on reuse, and rejected `NaN`/`inf` limits.
+  - Fixed `dump_time_interval` timestamps on continued runs (`t0 > 0`) to
+    advance from `t0 + time_step * dump_time`, and rejected `NaN`/`inf` inputs
+    for `KMCUnitCell`, `KMCProcess.rate_constant`,
+    `KMCControlParameters.dump_time_interval`, `OnTheFlyMSD.t_max`,
+    `Composition.time_interval`, `ProcessStatistics.time_interval`, and
+    `TimeStepDistribution.binsize`.
+  - Fixed `TimeAveragedComposition.mean_counts()` to include the trailing
+    partial block, upgraded `std_errors()` to the exact duration-weighted
+    ratio-estimator delta-method formula, rejected `NaN`/`inf` intervals and
+    boolean `skip_blocks`, and emitted the partial block in `printResults()`
+    on runs shorter than one `time_interval`.
+  - Hardened `EventCounter` to require `setup()` before `registerStep()`,
+    reject `analysis_interval > 1` (preventing silent undercounting), validate
+    `processes` and `n_sites`, and added optional `block_steps` +
+    ratio-estimator `tof_error()`.
+  - Hardened `KMCLattice.global_index()` with integer/bounds validation,
+    extended `KMCConfiguration` to accept string `dtype=object` NumPy arrays
+    and `(i, j, k[, b])` coordinate tuples in `from_uniform()` (rejecting
+    `float`/`bool` keys), and updated `KMCProcess` to coerce list/NumPy
+    `move_vectors` from YAML/TOML/JSON configs.
+  - Hardened C++ bindings to guard instance-level `backendRateCallback` /
+    `registerStep` monkey-patches, duplicate `processNumber()` deltas,
+    negative `start_step` in `runStepsFused`, and malformed negative site
+    buckets in `siteTypeIndices()`.
+  - Fixed YAML 1.2 Core Schema integer parsing in `pykmclib.cli` so strings
+    like `10:20` are not parsed as sexagesimal integers and `010` parses as
+    decimal `10` (with `0o10` for octal); automatically cleared the inherited
+    default `control.dump_interval` when TOML/YAML/JSON configs or CLI
+    overrides select `control.dump_time_interval`; validated `analysis`,
+    `breakers`, and `model` config sections; added `-V`/`--version`;
+    synchronized default CLI output timestamps across MPI ranks via
+    `_bcast_int()`; gated `--print-config` output to master rank; and
+    re-registered `_cleanup_mpi` on lazy `enable_mpi()` so bridge references
+    always release before `mpi4py`'s `MPI_Finalize()`.
+- **Scientific example accuracy & robustness (`examples/`)**:
+  - `zgb`: switched `zgb.py` and `conf/model/zgb.yaml` from step-averaged
+    `Composition` to C++-fused residence-time-weighted `TimeAveragedComposition`
+    and `EventCounter`, removing a ~75% over-estimate of $\theta_{\text{CO}}$
+    near $y_1$ (`0.0005 -> 0.0003` at $y = 0.39$) and restoring exact
+    steady-state flux balance ($\text{TOF} = y\theta_E$).
+  - `ruo2_co_oxidation`: upgraded `TurnoverFrequency.tof_error()` from
+    unweighted per-block rate variance to the exact delta-method
+    ratio-estimator standard error across unequal-duration blocks
+    (`±8.3×10² -> ±2.5×10²` at $p(\text{CO}) = 4\text{ atm}$, where block
+    durations vary by >20×), added `setup()` resets, `analysis_interval=1`
+    checks, and fast `type_indices()` / `_ExtConfiguration` access.
+  - `diffusion_3d`: replaced the underestimated hardcoded `0.858` constant with
+    `sc_correlation_factor(c)` implementing the exact Nakazato–Kitahara (1980)
+    / Tahir-Kheli–Elliott (1983) formula ($f_{\text{SC}}(0.4) = 0.883$, matching
+    Kehr, Kutner & Binder 1981 and bulk 3D MC) and used the exact realized
+    vacancy concentration.
+  - `langmuir`: adopted C++-fused `pykmclib.TimeAveragedComposition` directly
+    in `langmuir.py` (~1.7× faster) and synced refreshed figures/tables.
+  - `co_induced_clustering`: fixed small-lattice (`size < 3`) validation,
+    snapshot threshold ordering (`Snapshots` before `ReservoirEmpty` + `while`
+    drain) and `--relaxation 0` handling, upgraded `label_clusters()` to
+    $O(N_{\text{occ}})$ periodic BFS, enabled `analysis_interval=interval`,
+    and auto-scaled plot units (`µs`/`ms`).
+  - `ising` & `diffusion_1d`: added minimum periodic lattice-size guards
+    (`>= 3`), `SpinOrder` reuse reset and `analysis_interval=1` residence-time
+    guard, `type_indices()` fast path, and parameterized `fit_line()`.
 - **Upstream functional test CI determinism (`scripts/run_upstream_tests.py`)**:
   - Pinned wall-clock RNG seeding (`time_seed=True`) to a deterministic default
     seed (`--functest-seed 2014`, opt-out via `--random-seed`) during

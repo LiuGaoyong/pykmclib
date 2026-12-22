@@ -15,6 +15,7 @@ from pykmclib._core.CoreComponents.KMCUnitCell import (
 )
 
 from ._coercion import coerce_float_matrix
+from .exceptions import Error
 
 __all__ = ["KMCLattice", "KMCUnitCell"]
 
@@ -32,9 +33,25 @@ class KMCUnitCell(_CoreKMCUnitCell):
         cell_vectors: Any = None,
         basis_points: Any = None,
     ) -> None:
+        coerced_cells = coerce_float_matrix(cell_vectors)
+        coerced_basis = coerce_float_matrix(basis_points)
+        if isinstance(coerced_cells, (list, np.ndarray)):
+            try:
+                arr = np.asarray(coerced_cells, dtype=float)
+            except (TypeError, ValueError):
+                arr = None
+            if arr is not None and not np.all(np.isfinite(arr)):
+                raise Error("All cell_vectors entries must be finite numbers.")
+        if isinstance(coerced_basis, (list, np.ndarray)):
+            try:
+                arr_b = np.asarray(coerced_basis, dtype=float)
+            except (TypeError, ValueError):
+                arr_b = None
+            if arr_b is not None and not np.all(np.isfinite(arr_b)):
+                raise Error("All basis_points entries must be finite numbers.")
         super().__init__(
-            cell_vectors=coerce_float_matrix(cell_vectors),
-            basis_points=coerce_float_matrix(basis_points),
+            cell_vectors=coerced_cells,
+            basis_points=coerced_basis,
         )
 
     @property
@@ -102,7 +119,22 @@ class KMCLattice(_CoreKMCLattice):
 
     def global_index(self, i: int, j: int, k: int, b: int = 0) -> int:
         """Return the flat site index for cell ``(i, j, k)`` and basis ``b``."""
-        return int(self._globalIndex(i, j, k, b))
+        coords = (i, j, k, b)
+        if any(
+            isinstance(v, bool) or not isinstance(v, (int, np.integer))
+            for v in coords
+        ):
+            raise TypeError("Lattice indices (i, j, k, b) must be integers")
+        ci, cj, ck, cb = (int(v) for v in coords)
+        na, nb, nc, n_basis = self.shape
+        if not (
+            0 <= ci < na and 0 <= cj < nb and 0 <= ck < nc and 0 <= cb < n_basis
+        ):
+            raise ValueError(
+                f"Lattice index {(ci, cj, ck, cb)} is outside lattice shape "
+                f"{(na, nb, nc, n_basis)}"
+            )
+        return int(self._globalIndex(ci, cj, ck, cb))
 
     def __len__(self) -> int:
         return self.n_sites

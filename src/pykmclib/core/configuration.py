@@ -70,11 +70,25 @@ class KMCConfiguration(_CoreKMCConfiguration):
         default_type: str | None = None,
     ) -> None:
         resolved_types = types
-        if isinstance(types, np.ndarray) and types.dtype.kind in ("U", "S"):
-            resolved_types = [
-                item.decode("utf-8") if isinstance(item, bytes) else str(item)
-                for item in types.ravel().tolist()
-            ]
+        if isinstance(types, np.ndarray):
+            if types.dtype.kind in ("U", "S"):
+                resolved_types = [
+                    item.decode("utf-8")
+                    if isinstance(item, bytes)
+                    else str(item)
+                    for item in types.ravel().tolist()
+                ]
+            elif types.dtype == object:
+                flat = types.ravel().tolist()
+                if flat and all(
+                    isinstance(item, (str, bytes)) for item in flat
+                ):
+                    resolved_types = [
+                        item.decode("utf-8")
+                        if isinstance(item, bytes)
+                        else item
+                        for item in flat
+                    ]
         resolved_possible = (
             list(possible_types)
             if isinstance(possible_types, tuple)
@@ -95,14 +109,15 @@ class KMCConfiguration(_CoreKMCConfiguration):
         cls,
         lattice: _CoreKMCLattice,
         default_type: str,
-        overrides: Mapping[int, str] | None = None,
+        overrides: Mapping[int | tuple[int, ...], str] | None = None,
         possible_types: Sequence[str] | None = None,
     ) -> KMCConfiguration:
         """Build a configuration filled with ``default_type`` plus optional site overrides.
 
         :param lattice: Lattice geometry (a :class:`KMCLattice`).
         :param default_type: Species assigned to every site not in ``overrides``.
-        :param overrides: Optional mapping ``{site_index: species}``.
+        :param overrides: Optional mapping ``{site_index: species}`` or
+            ``{(i, j, k[, b]): species}`` using cell/basis coordinates.
         :param possible_types: Optional list of all allowed species names.
         """
         if not isinstance(lattice, _CoreKMCLattice):
@@ -110,15 +125,48 @@ class KMCConfiguration(_CoreKMCConfiguration):
                 "The lattice given to KMCConfiguration.from_uniform must be of type KMCLattice."
             )
         count = len(lattice.sites())
+        reps = tuple(int(v) for v in lattice.repetitions())
+        n_basis = len(lattice.basis())
         site_list = [default_type] * count
         for raw_index, species in (overrides or {}).items():
-            if isinstance(raw_index, bool):
-                raise Error("Site override indices must be integers.")
-            index = int(raw_index)
-            if not 0 <= index < count:
-                raise ValueError(
-                    f"site index {index} is outside the range 0..{count - 1}"
+            if isinstance(raw_index, tuple):
+                if len(raw_index) not in (3, 4):
+                    raise ValueError(
+                        "Coordinate override keys must be 3-tuples (i, j, k) "
+                        f"or 4-tuples (i, j, k, b), got {raw_index!r}"
+                    )
+                if any(
+                    isinstance(v, bool) or not isinstance(v, (int, np.integer))
+                    for v in raw_index
+                ):
+                    raise Error("Coordinate override entries must be integers.")
+                i, j, k = (
+                    int(raw_index[0]),
+                    int(raw_index[1]),
+                    int(raw_index[2]),
                 )
+                b = int(raw_index[3]) if len(raw_index) == 4 else 0
+                if not (
+                    0 <= i < reps[0]
+                    and 0 <= j < reps[1]
+                    and 0 <= k < reps[2]
+                    and 0 <= b < n_basis
+                ):
+                    raise ValueError(
+                        f"site coordinates {raw_index!r} are outside lattice "
+                        f"shape {(reps[0], reps[1], reps[2], n_basis)}"
+                    )
+                index = int(lattice._globalIndex(i, j, k, b))
+            else:
+                if isinstance(raw_index, bool) or not isinstance(
+                    raw_index, (int, np.integer)
+                ):
+                    raise Error("Site override indices must be integers.")
+                index = int(raw_index)
+                if not 0 <= index < count:
+                    raise ValueError(
+                        f"site index {index} is outside the range 0..{count - 1}"
+                    )
             site_list[index] = species
         return cls(
             lattice=lattice,

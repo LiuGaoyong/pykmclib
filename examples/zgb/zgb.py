@@ -13,10 +13,10 @@ states: covered by oxygen ("O poisoned", y < y1 = 0.39), reactive (y1 < y < y2),
 or covered by CO ("CO poisoned", y > y2 = 0.526).  The first transition is
 continuous, the second one is abrupt.
 
-The script scans ``y`` and reports the coverages and the CO2 production rate.
-It shows how to combine a built-in analysis (``Composition``), a custom
-analysis (counting the events of some processes) and a *breaker* that stops a
-run as soon as the surface is poisoned.
+The script scans ``y`` and reports the residence-time-weighted coverages and
+the CO2 production rate.  It shows how to combine built-in C++-fused analyses
+(``TimeAveragedComposition`` and ``EventCounter``) with a *breaker* that stops
+a run as soon as the surface is poisoned.
 
 Run it with::
 
@@ -32,14 +32,14 @@ References:
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 
 import numpy as np
 
 from pykmclib import (
-    Composition,
-    KMCAnalysisPlugin,
+    EventCounter as _BaseEventCounter,
+)
+from pykmclib import (
     KMCBreakerPlugin,
     KMCConfiguration,
     KMCControlParameters,
@@ -48,7 +48,9 @@ from pykmclib import (
     KMCLatticeModel,
     KMCProcess,
     KMCUnitCell,
+    TimeAveragedComposition,
 )
+from pykmclib.core.backend._backend import Configuration as _ExtConfiguration
 
 # The transition points of the model, from large simulations in the literature.
 Y1, Y2 = 0.3874, 0.5256
@@ -70,6 +72,10 @@ def build_configuration(size=40):
 
     A site is empty ("E") or holds "CO" or "O".
     """
+    if size < 3:
+        raise ValueError(
+            f"size must be >= 3 so periodic nearest neighbours are distinct (got {size})"
+        )
     unit_cell = KMCUnitCell(
         cell_vectors=np.eye(3), basis_points=[[0.0, 0.0, 0.0]]
     )
@@ -94,6 +100,8 @@ def build_interactions(y=0.45, reaction_rate=1000.0):
     """
     if not 0.0 < float(y) < 1.0:
         raise ValueError(f"CO gas fraction y must lie in (0, 1), got {y}")
+    if float(reaction_rate) <= 0.0:
+        raise ValueError(f"reaction_rate must be positive, got {reaction_rate}")
 
     site = [0.0, 0.0, 0.0]
     right, left = [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]
@@ -135,43 +143,11 @@ def build_interactions(y=0.45, reaction_rate=1000.0):
     return KMCInteractions(processes=processes, implicit_wildcards=True)
 
 
-class EventCounter(KMCAnalysisPlugin):
-    """Count how often one of the given processes happens.
-
-    :param processes: the numbers of the processes to count.
-    :param skip_steps: leave out this many steps at the start of the run.
-    """
+class EventCounter(_BaseEventCounter):
+    """Count CO2 reaction events using pykmclib's C++-fused EventCounter."""
 
     def __init__(self, processes=REACTION_PROCESSES, skip_steps=0):
-        self.processes = frozenset(processes)
-        self.skip_steps = int(skip_steps)
-        self.count = 0
-        self.start_time = self.end_time = 0.0
-        self.sites = 1
-
-    def setup(self, step, time, configuration):
-        self.start_time = self.end_time = time
-        self.sites = len(configuration.sites())
-
-    def registerStep(self, step, time, configuration):
-        if step <= self.skip_steps:
-            self.start_time = self.end_time = time
-            return
-        # The configuration remembers which process was executed in the latest
-        # step.
-        if configuration.latestEventProcess() in self.processes:
-            self.count += 1
-        self.end_time = time
-
-    def rate(self):
-        """Events per site and unit of time."""
-        elapsed = self.end_time - self.start_time
-        return self.count / (self.sites * elapsed) if elapsed > 0.0 else 0.0
-
-    def printResults(self, stream=sys.stdout):
-        elapsed = self.end_time - self.start_time
-        stream.write(f"{self.count} events in {elapsed:.6e} time units\n")
-        stream.write(f"rate per site: {self.rate():.6e}\n")
+        super().__init__(processes=processes, skip_steps=skip_steps)
 
 
 class Poisoned(KMCBreakerPlugin):
@@ -183,12 +159,35 @@ class Poisoned(KMCBreakerPlugin):
     """
 
     def __init__(self):
+        super().__init__()
         self.species = None  # set to "CO" or "O" when the surface is poisoned
+        self._cpp_config = None
+        self._idx_e = -1
+        self._idx_co = -1
+        self._idx_o = -1
+
+    def setup(self, step, time, configuration):
+        self.species = None
+        cpp_config = configuration._backend()
+        self._cpp_config = (
+            cpp_config if isinstance(cpp_config, _ExtConfiguration) else None
+        )
+        possible = configuration.possibleTypes()
+        self._idx_e = int(possible["E"])
+        self._idx_co = int(possible["CO"])
+        self._idx_o = int(possible["O"])
 
     def evaluate(self, step, time, configuration):
-        counts = configuration.type_counts()
-        if counts["E"] == 0 and (counts["CO"] == 0 or counts["O"] == 0):
-            self.species = "CO" if counts["O"] == 0 else "O"
+        if self._cpp_config is not None:
+            counts = _ExtConfiguration.particlesPerType(self._cpp_config)
+            n_e = counts[self._idx_e]
+            n_co = counts[self._idx_co]
+            n_o = counts[self._idx_o]
+        else:
+            counts = configuration.type_counts()
+            n_e, n_co, n_o = counts["E"], counts["CO"], counts["O"]
+        if n_e == 0 and (n_co == 0 or n_o == 0):
+            self.species = "CO" if n_o == 0 else "O"
             return True
         return False
 
@@ -207,12 +206,14 @@ def simulate(y, size=40, steps=100_000, seed=1):
     model = KMCLatticeModel(
         configuration=configuration, interactions=build_interactions(y)
     )
-    sites = size * size
     poisoned = Poisoned()
 
     def run(analysis, seed):
         control_parameters = KMCControlParameters(
-            number_of_steps=steps, dump_interval=steps, seed=seed
+            number_of_steps=steps,
+            dump_interval=steps,
+            analysis_interval=1,
+            seed=seed,
         )
         # Silence the progress messages of the library: this run is one of a
         # series.
@@ -228,11 +229,11 @@ def simulate(y, size=40, steps=100_000, seed=1):
     # the previous one stopped.
     run(analysis=None, seed=seed)
 
-    # Then measure. Composition averages the number of particles of each type
-    # over blocks of time; its block averages run over the steps, which is
-    # accurate enough here (the langmuir example shows an average weighted by
-    # time).
-    composition = Composition(time_interval=5.0)
+    # Then measure using exact residence-time-weighted coverages. Because the
+    # reaction rate (1000) is orders of magnitude larger than adsorption (~1),
+    # step-averaged Composition severely over-weights short-lived pre-reaction
+    # CO-O pairs (biasing low-y CO coverages by up to ~80%).
+    composition = TimeAveragedComposition(time_interval=5.0)
     reactions = EventCounter(REACTION_PROCESSES)
     if poisoned.species is None:
         run(analysis=[composition, reactions], seed=seed + 1)
@@ -245,19 +246,12 @@ def simulate(y, size=40, steps=100_000, seed=1):
             "rate": 0.0,
         }
 
-    # Look up species columns dynamically from the configuration's backend type
-    # order instead of hardcoding indices.
-    blocks = np.array(composition.data())
-    if len(blocks) == 0:
-        blocks = np.array([configuration.particlesPerType()], dtype=float)
-    type_names = list(configuration.type_names())
-    co_col = type_names.index("CO")
-    o_col = type_names.index("O")
+    coverages = composition.mean_coverages()
     return {
         "state": "reactive",
-        "co": float(blocks[:, co_col].mean() / sites),
-        "o": float(blocks[:, o_col].mean() / sites),
-        "rate": reactions.rate(),
+        "co": float(coverages["CO"]),
+        "o": float(coverages["O"]),
+        "rate": reactions.tof(),
     }
 
 

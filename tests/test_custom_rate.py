@@ -170,3 +170,82 @@ def test_cutoff_covering_entire_match_list_does_not_overread(
     model = KMCLatticeModel(config, interactions)
     model.run(steps=20, dump_interval=20, seed=13, quiet=True)
     assert model.steps_executed == 20
+
+
+@pytest.mark.parametrize("bad_rate", [-1.0, float("nan"), float("inf")])
+def test_invalid_custom_rate_raises_value_error(bad_rate):
+    """Negative, NaN, or infinite custom rates must fail cleanly in C++."""
+
+    class BadRate(KMCRateCalculatorPlugin):
+        def rate(
+            self,
+            coords,
+            types_before,
+            types_after,
+            rate_constant,
+            process_number,
+            global_coordinate,
+        ):
+            return bad_rate
+
+    model = build_model(rate_calculator=BadRate)
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        model.run(steps=5, dump_interval=5, seed=1, quiet=True)
+
+
+def test_custom_backend_rate_callback_override_matches_direct_rate_path():
+    """Subclasses overriding backendRateCallback remain fully supported."""
+
+    class OverrideCallbackCalc(DoubleRateCalculator):
+        def backendRateCallback(
+            self,
+            cpp_coords,
+            coords_len,
+            types_before,
+            types_after,
+            rate_constant,
+            process_number,
+            global_x,
+            global_y,
+            global_z,
+        ):
+            return super().backendRateCallback(
+                cpp_coords,
+                coords_len,
+                types_before,
+                types_after,
+                rate_constant,
+                process_number,
+                global_x,
+                global_y,
+                global_z,
+            )
+
+    t_direct = run(
+        build_model(rate_calculator=DoubleRateCalculator), steps=100, seed=19
+    )
+    t_override = run(
+        build_model(rate_calculator=OverrideCallbackCalc), steps=100, seed=19
+    )
+    assert t_direct == t_override
+
+    # Instance-level backendRateCallback override in initialize() is also respected.
+    calls = 0
+
+    class InstanceOverrideCalc(DoubleRateCalculator):
+        def initialize(self):
+            super().initialize()
+            orig = self.backendRateCallback
+
+            def _hook(*args):
+                nonlocal calls
+                calls += 1
+                return orig(*args)
+
+            self.backendRateCallback = _hook  # type: ignore[method-assign]
+
+    t_inst = run(
+        build_model(rate_calculator=InstanceOverrideCalc), steps=50, seed=19
+    )
+    assert calls > 0
+    assert t_inst > 0.0

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import math
 import os
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -38,6 +39,8 @@ from pykmclib._core.Utilities.Trajectory.LatticeTrajectory import (
     LatticeTrajectory,
 )
 from pykmclib._core.Utilities.Trajectory.XYZTrajectory import XYZTrajectory
+from pykmclib.analysis.composition import TimeAveragedComposition
+from pykmclib.analysis.events import EventCounter
 
 from .backend import Backend as _Backend
 from .control import KMCControlParameters
@@ -150,7 +153,12 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
             done = int(cpp_model.runSteps(chunk))
             self._steps_executed += done
             if done < chunk:
-                raise Error("No more available processes.")
+                if cpp_model.interactions().totalAvailableSites() == 0:
+                    raise Error("No more available processes.")
+                raise Error(
+                    "Total transition rate is zero or non-finite; "
+                    "no active process has a positive rate."
+                )
             remaining -= done
         return self.simulation_time
 
@@ -243,6 +251,13 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                 "match any position in the configuration. Change the initial "
                 "configuration or processes to run KMC."
             )
+        initial_rate = float(cpp_model.interactions().totalRate())
+        if not math.isfinite(initial_rate) or initial_rate <= 0.0:
+            raise Error(
+                "Total transition rate is zero or non-finite. Every matched "
+                "process has a zero rate; check the rate constants or custom "
+                "rate calculator."
+            )
 
         t0 = cpp_timer.simulationTime()
         last_time = t0
@@ -277,6 +292,7 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         dump_time = control_parameters.dumpTimeInterval()
 
         for breaker in breaker_list:
+            breaker.setup(0, t0, self._configuration)
             b_interval = breaker.interval()
             if isinstance(b_interval, bool) or not isinstance(
                 b_interval, (int, np.integer)
@@ -293,21 +309,61 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
             f" KMCLib: Runing for {n_steps:d} steps, starting from time: {t0:f}\n"
         )
 
-        # Fuse single pure OnTheFlyMSD (analysis_interval=1) directly into C++.
-        fused_msd_plugin: Any = None
-        fused_msd_backend: Any = None
+        # Fuse pure built-in plugins (OnTheFlyMSD, TimeAveragedComposition,
+        # EventCounter) directly into the C++ stepping loop when
+        # dump_time is None and analysis_interval == 1.
+        fused_msd_plugins: list[Any] = []
+        fused_msd_backends: list[Any] = []
+        fused_comp_plugins: list[TimeAveragedComposition] = []
+        fused_event_plugins: list[EventCounter] = []
+        all_fused = False
         if (
             dump_time is None
-            and len(analysis_list) == 1
+            and analysis_list
             and n_analyse == 1
-            and isinstance(analysis_list[0], _CoreOnTheFlyMSD)
-            and type(analysis_list[0]).registerStep
-            is _CoreOnTheFlyMSD.registerStep
+            and len({id(ap) for ap in analysis_list}) == len(analysis_list)
         ):
-            candidate = getattr(analysis_list[0], "_OnTheFlyMSD__backend", None)
-            if candidate is not None:
-                fused_msd_plugin = analysis_list[0]
-                fused_msd_backend = candidate
+            all_fused = True
+            for ap in analysis_list:
+                if "registerStep" in getattr(ap, "__dict__", ()):
+                    all_fused = False
+                    break
+                if (
+                    isinstance(ap, _CoreOnTheFlyMSD)
+                    and type(ap).registerStep is _CoreOnTheFlyMSD.registerStep
+                ):
+                    candidate = getattr(ap, "_OnTheFlyMSD__backend", None)
+                    if candidate is None:
+                        all_fused = False
+                        break
+                    fused_msd_plugins.append(ap)
+                    fused_msd_backends.append(candidate)
+                elif (
+                    isinstance(ap, TimeAveragedComposition)
+                    and type(ap).registerStep
+                    is TimeAveragedComposition.registerStep
+                ):
+                    fused_comp_plugins.append(ap)
+                elif (
+                    isinstance(ap, EventCounter)
+                    and type(ap).registerStep is EventCounter.registerStep
+                ):
+                    fused_event_plugins.append(ap)
+                else:
+                    all_fused = False
+                    break
+            if not all_fused:
+                fused_msd_plugins.clear()
+                fused_msd_backends.clear()
+                fused_comp_plugins.clear()
+                fused_event_plugins.clear()
+
+        single_fused_msd = (
+            all_fused
+            and len(fused_msd_backends) == 1
+            and not fused_comp_plugins
+            and not fused_event_plugins
+        )
 
         try:
             step = 0
@@ -317,12 +373,18 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                     step += 1
                     if cpp_model.interactions().totalAvailableSites() == 0:
                         raise Error("No more available processes.")
+                    step_rate = float(cpp_model.interactions().totalRate())
+                    if not math.isfinite(step_rate) or step_rate <= 0.0:
+                        raise Error(
+                            "Total transition rate is zero or non-finite; "
+                            "no active process has a positive rate."
+                        )
                     time_before = cpp_timer.simulationTime()
                     cpp_model.propagateTime()
                     time_after = cpp_timer.simulationTime()
                     if (time_after - last_time) >= dump_time:
                         time_step += 1
-                        sample_time = time_step * dump_time
+                        sample_time = t0 + time_step * dump_time
                         prettyPrint(
                             f" KMCLib: {step - 1:14d} steps executed. time: {sample_time:20.10e}"
                         )
@@ -350,9 +412,7 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                     if break_the_loop:
                         break
             else:
-                has_py_analysis = bool(analysis_list) and (
-                    fused_msd_backend is None
-                )
+                has_py_analysis = bool(analysis_list) and not all_fused
                 breaker_intervals = [int(b.interval()) for b in breaker_list]
                 while step < n_steps:
                     remaining = n_steps - step
@@ -373,32 +433,77 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                         if to_break < chunk:
                             chunk = to_break
 
-                    if fused_msd_backend is not None:
+                    if single_fused_msd:
                         done = int(
                             cpp_model.runStepsWithMSD(
-                                chunk, cpp_timer, fused_msd_backend
+                                chunk, cpp_timer, fused_msd_backends[0]
                             )
                         )
                         if done > 0:
+                            msd_plugin = fused_msd_plugins[0]
                             prev_n = int(
                                 getattr(
-                                    fused_msd_plugin,
+                                    msd_plugin,
                                     "_OnTheFlyMSD__n_steps",
                                     0,
                                 )
                             )
                             setattr(  # noqa: B010
-                                fused_msd_plugin,
+                                msd_plugin,
                                 "_OnTheFlyMSD__n_steps",
                                 prev_n + done,
                             )
+                    elif all_fused:
+                        comp_specs = [
+                            comp._export_cpp_state()
+                            for comp in fused_comp_plugins
+                        ]
+                        event_specs = [
+                            ev._export_cpp_state() for ev in fused_event_plugins
+                        ]
+                        done_raw, comp_out, event_out = cpp_model.runStepsFused(
+                            chunk,
+                            cpp_timer,
+                            step,
+                            fused_msd_backends,
+                            comp_specs,
+                            event_specs,
+                        )
+                        done = int(done_raw)
+                        if done > 0:
+                            for msd_plugin in fused_msd_plugins:
+                                prev_n = int(
+                                    getattr(
+                                        msd_plugin,
+                                        "_OnTheFlyMSD__n_steps",
+                                        0,
+                                    )
+                                )
+                                setattr(  # noqa: B010
+                                    msd_plugin,
+                                    "_OnTheFlyMSD__n_steps",
+                                    prev_n + done,
+                                )
+                        for comp, state in zip(
+                            fused_comp_plugins, comp_out, strict=True
+                        ):
+                            comp._import_cpp_state(state)
+                        for ev, state in zip(
+                            fused_event_plugins, event_out, strict=True
+                        ):
+                            ev._import_cpp_state(state, done)
                     else:
                         done = int(cpp_model.runSteps(chunk))
 
                     step += done
                     self._steps_executed += done
                     if done < chunk:
-                        raise Error("No more available processes.")
+                        if cpp_model.interactions().totalAvailableSites() == 0:
+                            raise Error("No more available processes.")
+                        raise Error(
+                            "Total transition rate is zero or non-finite; "
+                            "no active process has a positive rate."
+                        )
 
                     now = cpp_timer.simulationTime()
                     if n_dump is not None and (step % int(n_dump) == 0):

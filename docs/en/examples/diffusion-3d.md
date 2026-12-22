@@ -17,7 +17,7 @@ The unit cell has two basis sites:
 
 ### Reflecting Wall Padding at $x = 0$
 
-Because the metal basis point at $(0.5, 0.5, 0.5)$ lies at distance $\sqrt{3}/2 \approx 0.866 < 1.0$ from oxygen sites, the radius-1.0 hop matching shell includes 8 surrounding metal sites. Without padding, oxygen sites at $x = 0$ lack the four $x = -0.5$ metal neighbours and become a one-way trap. `build_configuration` pads $x = 0$ with an inert reflecting wall layer `"W"` on a $(\text{size}+1) \times \text{size} \times \text{size}$ grid (requiring even $\text{size} \ge 2$), giving every active oxygen layer $x = 1\dots\text{size}$ a complete 8-fold metal shell.
+Because the metal basis point at $(0.5, 0.5, 0.5)$ lies at distance $\sqrt{3}/2 \approx 0.866 < 1.0$ from oxygen sites, the radius-1.0 hop matching shell includes 8 surrounding metal sites. Without padding, oxygen sites at $x = 0$ lack the four $x = -0.5$ metal neighbours and become a one-way trap. `build_configuration` pads $x = 0$ with an inert reflecting wall layer `"W"` on a $(\text{size}+1) \times \text{size} \times \text{size}$ grid (requiring even $\text{size} \ge 4$), giving every active oxygen layer $x = 1\dots\text{size}$ a complete 8-fold metal shell.
 
 ## Verification Results
 
@@ -25,13 +25,13 @@ $12^3$ active cells ($13 \times 12 \times 12$ with wall), 500,000 steps, seed `2
 
 | Quantity | kMC Simulation | Analytical Theory | Formula |
 | :--- | ---: | ---: | :--- |
-| MSD slope along $y$ ($\text{\AA}^2/\text{time}$) | **7.89** | **7.97** (uncorrelated: 9.29) | $2 k a^2 (1 - c) f_{\text{SC}}(c)$, $f_{\text{SC}}(0.4) \approx 0.858$ |
+| MSD slope along $y$ ($\text{\AA}^2/\text{time}$) | **7.89** | **8.20** (bulk; uncorrelated: 9.29) | $2 k a^2 (1 - c) f_{\text{SC}}(c)$, $f_{\text{SC}}(0.4) = 0.883$ |
 | Drift velocity $v_z$ ($\text{\AA}/\text{time}$) | **0.343** | **0.334** | $(k_{\text{down}} - k_{\text{up}})\, a\, (1 - c)$ |
 | Ratio (long / short slope) along $x$ | **0.33** | $< 1$ | Confined between walls |
 
 ![3D vacancy MSD along x, y, and z](../assets/figures/diffusion_3d.png)
 
-Along $y$, tagged-vacancy self-diffusion is reduced by backward-hop correlations ($f_{\text{SC}}(c) < 1$, Kehr, Kutner & Binder 1981), whereas the collective drift along $z$ obeys the exact mean-field ASEP blocking factor $(1 - c)$, extracted via $\text{MSD}_z(t) - \text{MSD}_y(t) = (v_z t)^2$.
+Along $y$, tagged-vacancy self-diffusion is reduced by backward-hop correlations ($f_{\text{SC}}(c) < 1$); `sc_correlation_factor` uses the closed-form Nakazato–Kitahara (1980) / Tahir-Kheli–Elliott (1983) formula ($f_{\text{SC}}(0.4) = 0.883$, matching Kehr, Kutner & Binder 1981 to ~1%; the finite 12-layer slab's two 5-coordinated walls slightly strengthen correlation relative to bulk). Meanwhile, collective drift along $z$ obeys the exact mean-field ASEP blocking factor $(1 - c)$, extracted via $\text{MSD}_z(t) - \text{MSD}_y(t) = (v_z t)^2$.
 
 ## Running the Example
 
@@ -47,4 +47,6 @@ pykmclib -m --config-dir conf model=diffusion_3d model.interactions.rate_constan
 ## References
 
 - M. Leetmaa and N. V. Skorodumova, *Comput. Phys. Commun.* **185**, 2340 (2014). DOI: [10.1016/j.cpc.2014.04.017](https://doi.org/10.1016/j.cpc.2014.04.017)
+- K. Nakazato and K. Kitahara, *Prog. Theor. Phys.* **64**, 2261 (1980). DOI: [10.1143/PTP.64.2261](https://doi.org/10.1143/PTP.64.2261)
 - K. W. Kehr, R. Kutner, and K. Binder, *Phys. Rev. B* **23**, 4931 (1981). DOI: [10.1103/PhysRevB.23.4931](https://doi.org/10.1103/PhysRevB.23.4931)
+- R. A. Tahir-Kheli and R. J. Elliott, *Phys. Rev. B* **27**, 844 (1983). DOI: [10.1103/PhysRevB.27.844](https://doi.org/10.1103/PhysRevB.27.844)

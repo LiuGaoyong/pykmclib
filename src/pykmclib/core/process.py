@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
+
+import numpy as np
 
 from pykmclib._core.CoreComponents.KMCBaseProcess import (
     KMCBaseProcess as _CoreKMCBaseProcess,
@@ -16,8 +19,19 @@ from pykmclib._core.CoreComponents.KMCProcess import (
 )
 
 from ._coercion import coerce_float, coerce_float_matrix
+from .exceptions import Error
 
 __all__ = ["KMCBaseProcess", "KMCBucketProcess", "KMCProcess"]
+
+
+def _coerce_finite_rate(rate_constant: Any) -> Any:
+    """Coerce ``rate_constant`` to float and reject NaN/inf."""
+    resolved = coerce_float(rate_constant)
+    if isinstance(resolved, float) and not math.isfinite(resolved):
+        raise Error(
+            "The 'rate_constant' parameter must be a finite non-negative number."
+        )
+    return resolved
 
 
 def _coerce_displacement(displacement: Sequence[float]) -> list[float]:
@@ -43,10 +57,24 @@ def _coerce_move_vectors(move_vectors: Any) -> Any:
         return move_vectors
     coerced: list[Any] = []
     for item in move_vectors:
-        if not isinstance(item, tuple) or len(item) != 2:
+        if not isinstance(item, (tuple, list)) or len(item) != 2:
             return move_vectors
-        idx, vec = item
-        if isinstance(vec, (list, tuple)) and len(vec) == 3:
+        raw_idx, vec = item
+        if isinstance(raw_idx, bool) or not isinstance(
+            raw_idx, (int, np.integer)
+        ):
+            return move_vectors
+        idx = int(raw_idx)
+        if isinstance(vec, np.ndarray):
+            if (
+                vec.ndim != 1
+                or vec.shape[0] != 3
+                or not np.issubdtype(vec.dtype, np.number)
+                or np.issubdtype(vec.dtype, np.bool_)
+            ):
+                return move_vectors
+            coerced.append((idx, [float(x) for x in vec.tolist()]))
+        elif isinstance(vec, (list, tuple)) and len(vec) == 3:
             vec_floats: list[float] = []
             for component in vec:
                 if isinstance(component, bool):
@@ -57,7 +85,7 @@ def _coerce_move_vectors(move_vectors: Any) -> Any:
                 vec_floats.append(conv)
             coerced.append((idx, vec_floats))
         else:
-            coerced.append(item)
+            return move_vectors
     return coerced
 
 
@@ -77,7 +105,7 @@ class KMCBaseProcess(_CoreKMCBaseProcess):
         super().__init__(
             coordinates=coerce_float_matrix(coordinates),
             basis_sites=basis_sites,
-            rate_constant=coerce_float(rate_constant),
+            rate_constant=_coerce_finite_rate(rate_constant),
         )
 
 
@@ -109,7 +137,7 @@ class KMCProcess(_CoreKMCProcess):
             else elements_after,
             move_vectors=_coerce_move_vectors(move_vectors),
             basis_sites=basis_sites,
-            rate_constant=coerce_float(rate_constant),
+            rate_constant=_coerce_finite_rate(rate_constant),
         )
 
     @classmethod
@@ -222,7 +250,7 @@ class KMCBucketProcess(_CoreKMCBucketProcess):
             minimum_match=minimum_match,
             update=update,
             basis_sites=basis_sites,
-            rate_constant=coerce_float(rate_constant),
+            rate_constant=_coerce_finite_rate(rate_constant),
         )
 
     def __repr__(self) -> str:

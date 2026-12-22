@@ -12,10 +12,10 @@ four are surface models from the literature.
 | ------- | ----- | --------------- | -------- |
 | [diffusion_1d](diffusion_1d/) | random walk of one particle on a chain | exact MSD (`2 k a² t + a²`) | ~5 s |
 | [ising](ising/) | 2D Ising spins ordering below `T_c` | exact residence-time-weighted magnetisation and energy (Yang, Onsager) | ~12 s |
-| [diffusion_3d](diffusion_3d/) | oxygen vacancies in a fluorite-type oxide slab | confined (`x`), correlated tracer diffusion (`y`, Kehr et al. 1981), exact ASEP drift (`z`) | ~30 s |
-| [langmuir](langmuir/) | adsorption and desorption on a surface | exact Langmuir isotherm | ~5 s |
-| [zgb](zgb/) | Ziff–Gulari–Barshad model of CO oxidation | kinetic phase transitions `y₁`, `y₂` (Ziff et al. 1986) | ~30 s |
-| [ruo2_co_oxidation](ruo2_co_oxidation/) | CO oxidation at RuO₂(110), 22 process kinds from DFT energies | turnover frequency with block errors and site occupations (Reuter & Scheffler 2006) | ~1 min |
+| [diffusion_3d](diffusion_3d/) | oxygen vacancies in a fluorite-type oxide slab | confined (`x`), correlated tracer diffusion (`y`, Nakazato–Kitahara 1980 / Kehr et al. 1981), exact ASEP drift (`z`) | ~30 s |
+| [langmuir](langmuir/) | adsorption and desorption on a surface | exact Langmuir isotherm | ~3 s |
+| [zgb](zgb/) | Ziff–Gulari–Barshad model of CO oxidation | kinetic phase transitions `y₁`, `y₂` (Ziff et al. 1986), exact flux balance `TOF = y θ_E` | ~25 s |
+| [ruo2_co_oxidation](ruo2_co_oxidation/) | CO oxidation at RuO₂(110), 22 process kinds from DFT energies | turnover frequency with ratio-estimator block errors and site occupations (Reuter & Scheffler 2006) | ~1 min |
 | [co_induced_clustering](co_induced_clustering/) | CO-driven clustering of Cu adatoms on Cu(111), exact 4-term Table S2 reduction | exact detailed balance, bare Cu cores, CO-decorated rim (`CO/atom ≈ 0.33`, Xu et al. 2023) | ~1 s |
 
 Which example demonstrates which part of `pykmclib`:
@@ -26,10 +26,10 @@ Which example demonstrates which part of `pykmclib`:
 | several sites per unit cell, `basis_sites` | `diffusion_3d`, `ruo2_co_oxidation` |
 | processes on pairs of sites | `diffusion_1d`, `diffusion_3d`, `zgb`, `ruo2_co_oxidation` |
 | `OnTheFlyMSD` | `diffusion_1d`, `diffusion_3d` |
-| `Composition` / `TimeAveragedComposition` | `zgb`, `langmuir` (`conf/model/langmuir.yaml`) |
+| `TimeAveragedComposition` / `EventCounter` (C++-fused) | `langmuir`, `zgb` |
 | custom rates: `KMCRateCalculatorPlugin`, `.configured(...)`, built-in C++ calculators | `ising`, `co_induced_clustering` |
 | rates from a cluster expansion with exact detailed balance | `co_induced_clustering` |
-| custom analysis (`KMCAnalysisPlugin`) & residence-time weighting | `ising`, `langmuir`, `zgb`, `ruo2_co_oxidation`, `co_induced_clustering` |
+| custom analysis (`KMCAnalysisPlugin`) & residence-time weighting | `ising`, `ruo2_co_oxidation`, `co_induced_clustering` |
 | stopping a run (`KMCBreakerPlugin`, `TimeLimitBreaker`) | `zgb`, `co_induced_clustering` |
 | continuing a run & `model.simulation_time` / `quiet=True` | `zgb`, `ruo2_co_oxidation`, `co_induced_clustering` |
 | trajectory output (`pathlib.Path` & XYZ) | `diffusion_1d` |
@@ -96,8 +96,12 @@ standalone Python scripts and CLI sweeps.
 
 - M. Leetmaa and N. V. Skorodumova, Comput. Phys. Commun. 185 (2014) 2340.
   DOI: [10.1016/j.cpc.2014.04.017](https://doi.org/10.1016/j.cpc.2014.04.017)
+- K. Nakazato and K. Kitahara, Prog. Theor. Phys. 64 (1980) 2261.
+  DOI: [10.1143/PTP.64.2261](https://doi.org/10.1143/PTP.64.2261)
 - K. W. Kehr, R. Kutner and K. Binder, Phys. Rev. B 23 (1981) 4931.
   DOI: [10.1103/PhysRevB.23.4931](https://doi.org/10.1103/PhysRevB.23.4931)
+- R. A. Tahir-Kheli and R. J. Elliott, Phys. Rev. B 27 (1983) 844.
+  DOI: [10.1103/PhysRevB.27.844](https://doi.org/10.1103/PhysRevB.27.844)
 - A. B. Bortz, M. H. Kalos and J. L. Lebowitz, J. Comput. Phys. 17 (1975) 10.
   DOI: [10.1016/0021-9991(75)90060-1](https://doi.org/10.1016/0021-9991(75)90060-1)
 - I. Langmuir, J. Am. Chem. Soc. 40 (1918) 1361.

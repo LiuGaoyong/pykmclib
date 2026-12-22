@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import importlib
 import os
@@ -224,6 +225,10 @@ def enable_mpi(comm: Any | None = None) -> MPIInfo:
     _ExtBackend._set_mpi_bridge(target_comm, handles[0], handles[1], handles[2])
     _active_comm = target_comm
     _active_handles = handles
+    # Ensure bridge references are released before mpi4py's atexit MPI_Finalize
+    # (atexit runs in LIFO order, and mpi4py may have just been imported lazily).
+    atexit.unregister(_cleanup_mpi)
+    atexit.register(_cleanup_mpi)
     return mpi_info()
 
 
@@ -372,6 +377,11 @@ def _auto_init_mpi(env: Mapping[str, str] | None = None) -> MPIInfo:
         return info
 
     return mpi_info()
+
+
+def _bcast_int(value: int) -> int:
+    """Broadcast a single integer from the master rank to all active MPI ranks."""
+    return int(_ExtBackend._bcast_int(int(value)))
 
 
 def _cleanup_mpi() -> None:

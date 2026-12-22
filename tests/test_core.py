@@ -205,6 +205,21 @@ def test_configuration_from_uniform_ndarray_and_type_indices():
         cfg.species_index("*")
     with pytest.raises(ValueError, match="outside the range"):
         KMCConfiguration.from_uniform(lattice, "A", overrides={9: "B"})
+    with pytest.raises(Error, match="integers"):
+        KMCConfiguration.from_uniform(lattice, "A", overrides={1.5: "B"})  # type: ignore[dict-item]
+    with pytest.raises(Error, match="integers"):
+        KMCConfiguration.from_uniform(lattice, "A", overrides={True: "B"})
+
+    # Coordinate tuple overrides (i, j, k) and (i, j, k, b) work cleanly.
+    cfg_coord = KMCConfiguration.from_uniform(
+        lattice, "A", overrides={(1, 0, 0): "B"}, possible_types=["A", "B"]
+    )
+    assert cfg_coord.types_grid()[1, 0, 0, 0] == "B"
+    assert cfg_coord.type_counts() == {"A": 3, "B": 1}
+    with pytest.raises(ValueError, match="outside lattice shape"):
+        KMCConfiguration.from_uniform(lattice, "A", overrides={(5, 0, 0): "B"})
+    with pytest.raises(ValueError, match="3-tuples"):
+        KMCConfiguration.from_uniform(lattice, "A", overrides={(0, 0): "B"})
 
     local = KMCLocalConfiguration(
         coordinates=[[0, 0, 0], [1, 0, 0]], types=["A", "B"], center=0
@@ -240,6 +255,20 @@ def test_process_factories_and_bucket_process():
     assert hop.elementsAfter() == ["V", "A"]
     assert hop.rateConstant() == pytest.approx(2.0)
     assert hop.moveVectors() == [(0, [1.0, 0.0, 0.0]), (1, [-1.0, 0.0, 0.0])]
+
+    # List-of-lists and NumPy move_vectors (e.g. from YAML/TOML/JSON) coerce cleanly.
+    hop_list_mv = KMCProcess(
+        coordinates=[[0, 0, 0], [1, 0, 0]],
+        elements_before=["A", "V"],
+        elements_after=["V", "A"],
+        move_vectors=[[0, [1, 0, 0]], [1, np.array([-1, 0, 0])]],
+        basis_sites=[0],
+        rate_constant=2,
+    )
+    assert hop_list_mv.moveVectors() == [
+        (0, [1.0, 0.0, 0.0]),
+        (1, [-1.0, 0.0, 0.0]),
+    ]
 
     hop_untracked = KMCProcess.hop([0, 1, 0], "A", "V", track_move=False)
     assert hop_untracked.elementsBefore() == ["A", "V"]
@@ -564,15 +593,29 @@ def test_plugin_input_validation_and_suppress_output(capsys):
     with pytest.raises(Error):
         TimeAveragedComposition(time_interval=0.0)
     with pytest.raises(Error):
+        TimeAveragedComposition(time_interval=float("nan"))
+    with pytest.raises(Error):
+        TimeAveragedComposition(time_interval=float("inf"))
+    with pytest.raises(Error):
         TimeAveragedComposition(time_interval=True)  # type: ignore[arg-type]
     with pytest.raises(Error, match="setup"):
         TimeAveragedComposition().registerStep(1, 0.1, None)
     with pytest.raises(Error):
         EventCounter([])
     with pytest.raises(Error):
+        EventCounter("0")  # type: ignore[arg-type]
+    with pytest.raises(Error):
         EventCounter([-1])
     with pytest.raises(Error):
+        EventCounter([0], block_steps=0)
+    with pytest.raises(ValueError, match="positive"):
+        EventCounter([0]).tof(n_sites=-1)
+    with pytest.raises(Error):
         TimeLimitBreaker(0.0)
+    with pytest.raises(Error):
+        TimeLimitBreaker(float("nan"))
+    with pytest.raises(Error):
+        TimeLimitBreaker(float("inf"))
     with pytest.raises(Error):
         TimeLimitBreaker(1.0, interval=0)
 
@@ -582,9 +625,180 @@ def test_plugin_input_validation_and_suppress_output(capsys):
 
     msd = OnTheFlyMSD(history_steps=10, n_bins=5, t_max=10, track_type="A")
     assert "OnTheFlyMSD" in repr(msd)
+    assert "TimeAveragedComposition" in repr(TimeAveragedComposition(2.0))
+    assert "EventCounter" in repr(EventCounter([0]))
+    assert "TimeLimitBreaker" in repr(TimeLimitBreaker(5.0))
     assert math.isfinite(float(len(Composition(time_interval=2).data())))
     assert "ProcessStatistics" in repr(ProcessStatistics([0], time_interval=2))
     assert "TimeStepDistribution" in repr(TimeStepDistribution(binsize=1))
+
+
+def test_fused_composition_and_event_counter_match_python_reference_bit_for_bit():
+    """C++-fused TimeAveragedComposition + EventCounter match Python registerStep exactly."""
+
+    class _PyComp(TimeAveragedComposition):
+        def registerStep(self, step, time, configuration):
+            super().registerStep(step, time, configuration)
+
+    class _PyEvents(EventCounter):
+        def registerStep(self, step, time, configuration):
+            super().registerStep(step, time, configuration)
+
+    def make_model():
+        cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+        lattice = KMCLattice(
+            unit_cell=cell, repetitions=(6, 6, 1), periodic=(True, True, False)
+        )
+        cfg = KMCConfiguration.from_uniform(
+            lattice, "E", possible_types=["E", "A"]
+        )
+        inter = KMCInteractions(
+            [
+                KMCProcess.site_reaction("E", "A", rate_constant=1.5),
+                KMCProcess.site_reaction("A", "E", rate_constant=1.0),
+            ]
+        )
+        return KMCLatticeModel(cfg, inter)
+
+    comp_fused = TimeAveragedComposition(time_interval=2.0)
+    ev_fused = EventCounter([0], skip_steps=500, block_steps=500)
+    m_fused = make_model()
+    m_fused.run(
+        steps=5_000,
+        dump_interval=5_000,
+        analysis_interval=1,
+        seed=99,
+        analysis=[comp_fused, ev_fused],
+        quiet=True,
+    )
+
+    comp_py = _PyComp(time_interval=2.0)
+    ev_py = _PyEvents([0], skip_steps=500, block_steps=500)
+    m_py = make_model()
+    m_py.run(
+        steps=5_000,
+        dump_interval=5_000,
+        analysis_interval=1,
+        seed=99,
+        analysis=[comp_py, ev_py],
+        quiet=True,
+    )
+
+    assert m_fused.simulation_time == m_py.simulation_time
+    assert comp_fused.n_blocks == comp_py.n_blocks >= 5
+    assert np.allclose(
+        comp_fused.block_coverages("A"),
+        comp_py.block_coverages("A"),
+        rtol=1e-13,
+        atol=1e-15,
+    )
+    assert comp_fused.mean_coverages() == pytest.approx(
+        comp_py.mean_coverages(), rel=1e-13, abs=1e-15
+    )
+    assert comp_fused.mean_coverages(skip_blocks=1) == pytest.approx(
+        comp_py.mean_coverages(skip_blocks=1), rel=1e-13, abs=1e-15
+    )
+    assert comp_fused.std_errors(skip_blocks=1) == pytest.approx(
+        comp_py.std_errors(skip_blocks=1), rel=1e-13, abs=1e-15
+    )
+    assert ev_fused.count == ev_py.count
+    assert ev_fused.per_process == ev_py.per_process
+    assert ev_fused.tof() == pytest.approx(ev_py.tof(), rel=1e-14)
+    assert ev_fused.tof_error() == pytest.approx(ev_py.tof_error(), rel=1e-14)
+    assert ev_fused.tof_error() > 0.0
+
+
+def test_breaker_setup_reuse_and_event_counter_interval_guard():
+    """Breaker setup() runs before loop, TimeLimitBreaker resets, EventCounter rejects interval>1."""
+    setup_calls: list[tuple[int, float]] = []
+
+    class RecordingBreaker(KMCBreakerPlugin):
+        def setup(self, step, time, configuration):
+            setup_calls.append((int(step), float(time)))
+
+        def evaluate(self, step, time, configuration):
+            return False
+
+        def interval(self):
+            return 5
+
+    cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+    lattice = KMCLattice(
+        unit_cell=cell, repetitions=(4, 1, 1), periodic=(True, False, False)
+    )
+    cfg = KMCConfiguration.from_uniform(lattice, "A", possible_types=["A", "B"])
+    inter = KMCInteractions(
+        [
+            KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+            KMCProcess.site_reaction("B", "A", rate_constant=1.0),
+        ]
+    )
+    model = KMCLatticeModel(cfg, inter)
+
+    tlb = TimeLimitBreaker(max_time=1.0, interval=1)
+    model.run(
+        steps=1_000,
+        dump_interval=1_000,
+        seed=5,
+        breakers=[RecordingBreaker(), tlb],
+        quiet=True,
+    )
+    assert setup_calls == [(0, 0.0)]
+    assert tlb.triggered is True
+
+    # Reusing TimeLimitBreaker on a fresh model resets triggered state via setup().
+    cfg2 = KMCConfiguration.from_uniform(
+        lattice, "A", possible_types=["A", "B"]
+    )
+    model2 = KMCLatticeModel(cfg2, inter)
+    model2.run(steps=1, dump_interval=1, seed=5, breakers=[tlb], quiet=True)
+    # After 1 step with total_rate=4.0, t ~ 0.25 < 1.0 unless very unlucky;
+    # at minimum verify setup() ran and state matches the second run's clock.
+    assert tlb.triggered is (model2.simulation_time >= 1.0)
+
+    # EventCounter rejects analysis_interval > 1 rather than silently undercounting.
+    with pytest.raises(Error, match="analysis_interval=1"):
+        model.run(
+            steps=10,
+            dump_interval=10,
+            analysis_interval=2,
+            seed=5,
+            analysis=[EventCounter([0])],
+            quiet=True,
+        )
+
+
+def test_zero_total_rate_raises_instead_of_hanging():
+    """All-zero custom rates must raise Error instead of looping forever in propagateTime."""
+
+    class ZeroRate(KMCRateCalculatorPlugin):
+        def rate(
+            self,
+            coords,
+            types_before,
+            types_after,
+            rate_constant,
+            process_number,
+            global_coordinate,
+        ):
+            return 0.0
+
+    cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+    lattice = KMCLattice(
+        unit_cell=cell, repetitions=(3, 1, 1), periodic=(True, False, False)
+    )
+    cfg = KMCConfiguration.from_uniform(lattice, "A", possible_types=["A", "B"])
+    inter = KMCInteractions(
+        [KMCProcess.site_reaction("A", "B", rate_constant=1.0)],
+        rate_calculator=ZeroRate,
+    )
+    model = KMCLatticeModel(cfg, inter)
+    assert model.available_sites == 3
+    assert model.total_rate == 0.0
+    with pytest.raises(Error, match="Total transition rate is zero"):
+        model.run(steps=5, dump_interval=5, seed=1, quiet=True)
+    with pytest.raises(Error, match="Total transition rate is zero"):
+        model.step(1)
 
 
 def test_invalid_breaker_interval_and_cpp_binding_guards():
@@ -635,3 +849,186 @@ def test_invalid_breaker_interval_and_cpp_binding_guards():
         Backend.Configuration(
             np.zeros((1, 3), dtype=np.float64), ["MISSING"], {"A": 0}
         )
+
+    # runStepsFused validates every argument and spec tuple defensively.
+    cpp_model = model._backend()
+    timer = Backend.SimulationTimer()
+    with pytest.raises(ValueError, match="must not be None"):
+        cpp_model.runStepsFused(
+            1,
+            timer,
+            0,
+            [None],  # type: ignore[arg-type]
+            [],
+            [],
+        )
+    with pytest.raises(ValueError, match="8-tuple"):
+        cpp_model.runStepsFused(1, timer, 0, [], [(1.0,)], [])
+    with pytest.raises(ValueError, match="finite and positive"):
+        cpp_model.runStepsFused(
+            1,
+            timer,
+            0,
+            [],
+            [
+                (
+                    0.0,
+                    0.0,
+                    [0, 0, 0],
+                    0.0,
+                    0.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    [0.0, 0.0, 0.0],
+                )
+            ],
+            [],
+        )
+    with pytest.raises(ValueError, match="typeNames"):
+        cpp_model.runStepsFused(
+            1,
+            timer,
+            0,
+            [],
+            [(1.0, 0.0, [0], 0.0, 0.0, [0.0], 0.0, [0.0])],
+            [],
+        )
+    with pytest.raises(ValueError, match="10-tuple"):
+        cpp_model.runStepsFused(1, timer, 0, [], [], [(0,)])
+    with pytest.raises(ValueError, match="equal length"):
+        cpp_model.runStepsFused(
+            1,
+            timer,
+            0,
+            [],
+            [],
+            [(0, 0, 0.0, 0.0, 0, [0, 1], [0], 0.0, 0, 0)],
+        )
+
+    # Non-finite numeric parameters are rejected cleanly with Error.
+    with pytest.raises(Error, match="finite"):
+        KMCControlParameters(dump_time_interval=float("nan"))
+    with pytest.raises(Error, match="finite"):
+        KMCControlParameters(dump_time_interval=float("inf"))
+    with pytest.raises(Error, match="finite"):
+        KMCProcess.site_reaction("A", "B", rate_constant=float("nan"))
+    with pytest.raises(Error, match="finite"):
+        KMCProcess.site_reaction("A", "B", rate_constant=float("inf"))
+    with pytest.raises(Error, match="finite"):
+        OnTheFlyMSD(
+            history_steps=5, n_bins=5, t_max=float("inf"), track_type="A"
+        )
+    with pytest.raises(Error, match="finite"):
+        Composition(time_interval=float("inf"))
+    with pytest.raises(Error, match="finite"):
+        ProcessStatistics([0], time_interval=float("nan"))
+    with pytest.raises(Error, match="finite"):
+        TimeStepDistribution(binsize=float("inf"))
+    with pytest.raises(Error, match="finite"):
+        KMCUnitCell(
+            cell_vectors=[
+                [float("nan"), 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            basis_points=[[0.0, 0.0, 0.0]],
+        )
+    with pytest.raises(ValueError, match="start_step"):
+        cpp_model.runStepsFused(1, timer, -1, [], [], [])
+    with pytest.raises(Error, match="setup"):
+        EventCounter([0]).registerStep(1, 0.1, cfg)
+
+    # KMCLattice.global_index validates types and bounds.
+    with pytest.raises(ValueError, match="outside lattice shape"):
+        lattice.global_index(-1, 0, 0)
+    with pytest.raises(ValueError, match="outside lattice shape"):
+        lattice.global_index(2, 0, 0)
+    with pytest.raises(ValueError, match="outside lattice shape"):
+        lattice.global_index(0, 0, 0, b=1)
+    with pytest.raises(TypeError, match="integers"):
+        lattice.global_index(True, 0, 0)  # type: ignore[arg-type]
+
+    # KMCConfiguration accepts object-dtype NumPy arrays of strings.
+    obj_grid = np.full((2, 1, 1), "A", dtype=object)
+    obj_cfg = KMCConfiguration(
+        lattice=lattice, types=obj_grid, possible_types=["A", "B"]
+    )
+    assert obj_cfg.types() == ["A", "A"]
+
+    # TimeAveragedComposition prints partial block on short runs and rejects bool skip_blocks.
+    short_comp = TimeAveragedComposition(time_interval=1e6)
+    short_model = KMCLatticeModel(
+        KMCConfiguration.from_uniform(lattice, "A", possible_types=["A", "B"]),
+        KMCInteractions(
+            [
+                KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+                KMCProcess.site_reaction("B", "A", rate_constant=1.0),
+            ]
+        ),
+    )
+    short_model.run(
+        steps=5, dump_interval=5, seed=1, analysis=[short_comp], quiet=True
+    )
+    assert short_comp.n_blocks == 0
+    buf = io.StringIO()
+    short_comp.printResults(buf)
+    assert len(buf.getvalue().strip().splitlines()) == 2
+    with pytest.raises(TypeError, match="skip_blocks"):
+        short_comp.mean_counts(skip_blocks=True)  # type: ignore[arg-type]
+
+    # Instance-level monkey-patched registerStep disables C++ fusion cleanly.
+    seen_steps: list[int] = []
+    patched_comp = TimeAveragedComposition(time_interval=1.0)
+    orig_reg = patched_comp.registerStep
+
+    def _wrapped(step, t, configuration):
+        seen_steps.append(int(step))
+        orig_reg(step, t, configuration)
+
+    patched_comp.registerStep = _wrapped  # type: ignore[method-assign]
+    short_model.run(
+        steps=4, dump_interval=4, seed=2, analysis=[patched_comp], quiet=True
+    )
+    assert seen_steps == [1, 2, 3, 4]
+
+
+def test_continued_run_dump_time_interval_advances_from_t0(tmp_path):
+    """Continued runs with dump_time_interval sample at t0 + k * dt, not 0 + k * dt."""
+    cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+    lattice = KMCLattice(
+        unit_cell=cell, repetitions=(4, 1, 1), periodic=(True, False, False)
+    )
+    cfg = KMCConfiguration.from_uniform(lattice, "A", possible_types=["A", "B"])
+    inter = KMCInteractions(
+        [
+            KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+            KMCProcess.site_reaction("B", "A", rate_constant=1.0),
+        ]
+    )
+    model = KMCLatticeModel(cfg, inter)
+    model.run(steps=40, dump_interval=40, seed=11, quiet=True)
+    t0 = model.simulation_time
+    assert t0 > 1.0
+
+    traj = tmp_path / "cont.xyz"
+    model.run(
+        steps=40,
+        dump_time_interval=1.0,
+        seed=12,
+        trajectory_filename=traj,
+        trajectory_type="xyz",
+        quiet=True,
+    )
+    lines = traj.read_text(encoding="utf-8").splitlines()
+    times = [
+        float(line.strip().split()[1])
+        for line in lines
+        if line.strip().startswith("TIME ")
+    ]
+    assert len(times) >= 3
+    # Before the t0-offset fix, last_time reset to 1.0 on the first dump so
+    # every remaining step dumped immediately (~40 frames instead of ~10).
+    assert len(times) <= 15
+    assert times[0] == pytest.approx(t0, rel=1e-9)
+    assert t0 < times[1] <= t0 + 1.0
+    assert all(times[i + 1] > times[i] for i in range(len(times) - 1))

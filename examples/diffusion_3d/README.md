@@ -33,10 +33,11 @@ vacancies into `x = 0`, creating a one-way boundary trap.
 
 `build_configuration` avoids this artifact cleanly by padding `x = 0` with one
 inert reflecting wall layer (`"W"`) on a `(size + 1, size, size)` grid and
-requiring an even `size >= 2` (so the alternating fluorite metal checkerboard
-matches seamlessly across the periodic `y` and `z` boundaries). Every active
-oxygen layer `x = 1..size` then has a complete, symmetric 8-fold metal shell
-and stays uniformly equilibrated at `c = 0.40`.
+requiring an even `size >= 4` (so the alternating fluorite metal checkerboard
+matches seamlessly across the periodic `y` and `z` boundaries with distinct
+nearest neighbours). Every active oxygen layer `x = 1..size` then has a
+complete, symmetric 8-fold metal shell and stays uniformly equilibrated at
+`c = 0.40`.
 
 ## What it shows
 
@@ -73,13 +74,19 @@ Comparison against analytical theory at vacancy concentration `c = 0.4`:
 
 | quantity | kMC | theory | formula |
 | --- | --- | --- | --- |
-| slope along `y` (Å² per unit time) | **7.89** | **7.97** (uncorrelated: 9.29) | `2 k a² (1 − c) f_SC(c)`, with `f_SC(0.4) ≈ 0.858` |
+| slope along `y` (Å² per unit time) | **7.89** | **8.20** (bulk; uncorrelated: 9.29) | `2 k a² (1 − c) f_SC(c)`, with `f_SC(0.4) = 0.883` |
 | drift velocity along `z` (Å per unit time) | **0.343** | **0.334** | `(k_down − k_up) a (1 − c)` |
 
 Unlike the collective ASEP drift along `z`—which obeys the exact mean-field
 blocking factor `(1 − c)`—tracer self-diffusion of tagged vacancies along `y`
-is reduced by backward-hop correlations (`f_SC(c) < 1`, Kehr, Kutner & Binder
-1981). The drift velocity is extracted from `MSD_z(t) − MSD_y(t) = (v t)²`.
+is reduced by backward-hop correlations (`f_SC(c) < 1`). `sc_correlation_factor`
+evaluates the closed-form Nakazato–Kitahara (1980) / Tahir-Kheli–Elliott (1983)
+interpolation between `f(0) = 1` and the exact simple-cubic single-vacancy limit
+`f₀ = 0.653109` (`f_SC(0.4) = 0.883`, accurate to ~1% against the Monte Carlo
+data of Kehr, Kutner & Binder 1981; the two 5-coordinated boundary layers
+`x = 1` and `x = size` of the finite `size = 12` slab slightly strengthen
+backward correlation relative to infinite bulk). The drift velocity is
+extracted from `MSD_z(t) − MSD_y(t) = (v t)²`.
 
 ## Command line
 
@@ -98,7 +105,13 @@ automatically).
 
 - M. Leetmaa and N. V. Skorodumova, Comput. Phys. Commun. 185 (2014) 2340.
   DOI: [10.1016/j.cpc.2014.04.017](https://doi.org/10.1016/j.cpc.2014.04.017)
+- K. Nakazato and K. Kitahara, *Site blocking effect in tracer diffusion on a
+  lattice*, Prog. Theor. Phys. 64 (1980) 2261.
+  DOI: [10.1143/PTP.64.2261](https://doi.org/10.1143/PTP.64.2261)
 - K. W. Kehr, R. Kutner and K. Binder, *Diffusion in concentrated lattice
   gases: Self-diffusion of noninteracting particles in three-dimensional
   lattices*, Phys. Rev. B 23 (1981) 4931.
   DOI: [10.1103/PhysRevB.23.4931](https://doi.org/10.1103/PhysRevB.23.4931)
+- R. A. Tahir-Kheli and R. J. Elliott, *Correlated random walk in lattices:
+  Tracer diffusion at general concentration*, Phys. Rev. B 27 (1983) 844.
+  DOI: [10.1103/PhysRevB.27.844](https://doi.org/10.1103/PhysRevB.27.844)

@@ -157,6 +157,15 @@ def run(
                 )
         MPICommons.barrier()
 
+        if "configuration" not in model_cfg:
+            raise Error(
+                "Configuration 'model' section is missing 'configuration'."
+            )
+        if "interactions" not in model_cfg:
+            raise Error(
+                "Configuration 'model' section is missing 'interactions'."
+            )
+
         configuration = instantiate(model_cfg["configuration"])
         interactions = instantiate(model_cfg["interactions"])
         rate_spec = model_cfg.get("rate_calculator")
@@ -171,12 +180,22 @@ def run(
         )
 
         control_parameters = instantiate(control_cfg)
-        analysis = [
-            instantiate(plugin) for plugin in (cfg.get("analysis") or ())
-        ]
-        breakers = [
-            instantiate(plugin) for plugin in (cfg.get("breakers") or ())
-        ]
+        raw_analysis = cfg.get("analysis")
+        if raw_analysis is not None and not isinstance(
+            raw_analysis, (list, tuple)
+        ):
+            raise Error(
+                "Configuration 'analysis' section must be a list or null."
+            )
+        raw_breakers = cfg.get("breakers")
+        if raw_breakers is not None and not isinstance(
+            raw_breakers, (list, tuple)
+        ):
+            raise Error(
+                "Configuration 'breakers' section must be a list or null."
+            )
+        analysis = [instantiate(plugin) for plugin in (raw_analysis or ())]
+        breakers = [instantiate(plugin) for plugin in (raw_breakers or ())]
 
         trajectory_filename = _normalize_optional_str(traj_cfg.get("filename"))
         if trajectory_filename is not None:
@@ -213,6 +232,8 @@ def run(
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    from pykmclib import __version__
+
     parser = argparse.ArgumentParser(
         prog="pykmclib",
         description=(
@@ -228,6 +249,12 @@ def _build_parser() -> argparse.ArgumentParser:
             "  pykmclib --print-config model=diffusion1d"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "-c",
@@ -355,7 +382,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             expand_sweep(raw_overrides) if args.multirun else [raw_overrides]
         )
 
-        now = _dt.datetime.now()
+        from pykmclib import MPICommons
+        from pykmclib.core.mpi import _bcast_int
+
+        # Synchronize the wall-clock timestamp across MPI ranks so all ranks
+        # agree on the same default outputs/<date>/<time> directory even across
+        # a second boundary.
+        epoch = int(_dt.datetime.now().timestamp())
+        if MPICommons.size() > 1:
+            epoch = _bcast_int(epoch)
+        now = _dt.datetime.fromtimestamp(epoch)
         timestamp = (now.strftime("%Y-%m-%d"), now.strftime("%H-%M-%S"))
 
         if args.print_config:
@@ -368,7 +404,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 cfg.pop("hydra", None)
                 rendered.append(dump_yaml(cfg).rstrip())
-            sys.stdout.write("\n---\n".join(rendered) + "\n")
+            if MPICommons.isMaster():
+                sys.stdout.write("\n---\n".join(rendered) + "\n")
             return 0
 
         for job_index, overrides in enumerate(override_sets):

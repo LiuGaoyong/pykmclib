@@ -17,10 +17,9 @@ or poisons with CO (`y > y₂`).
 ## What it shows
 
 - pair processes listed so each distinct nearest-neighbour pair is counted once;
-- the built-in `Composition` analysis with dynamic species column lookup;
-- a custom event-counting plugin using `configuration.latestEventProcess()`;
-- a `KMCBreakerPlugin` (`Poisoned`) using `configuration.type_counts()` to end
-  the run cleanly upon poisoning;
+- the built-in C++-fused `TimeAveragedComposition` and `EventCounter` plugins
+  for exact residence-time-weighted coverages and CO₂ turnover rates;
+- a `KMCBreakerPlugin` (`Poisoned`) that ends the run cleanly upon poisoning;
 - running a model in two stages (equilibration followed by measurement) with
   `quiet=True`.
 
@@ -44,13 +43,13 @@ measure. The rate is CO₂ molecules formed per site and unit time:
 | 0.30 | 0.0000 | 1.0000 | 0.0000 | O poisoned |
 | 0.34 | 0.0000 | 1.0000 | 0.0000 | O poisoned |
 | 0.37 | 0.0000 | 1.0000 | 0.0000 | O poisoned |
-| 0.39 | 0.0005 | 0.9507 | 0.0190 | reactive |
-| 0.41 | 0.0015 | 0.8571 | 0.0576 | reactive |
-| 0.44 | 0.0040 | 0.7609 | 0.1030 | reactive |
-| 0.47 | 0.0079 | 0.6779 | 0.1483 | reactive |
-| 0.50 | 0.0191 | 0.5768 | 0.2016 | reactive |
-| 0.52 | 0.0542 | 0.4646 | 0.2499 | reactive |
-| 0.53 | 0.2710 | 0.2880 | 0.2336 | reactive |
+| 0.39 | 0.0003 | 0.9510 | 0.0190 | reactive |
+| 0.41 | 0.0012 | 0.8577 | 0.0576 | reactive |
+| 0.44 | 0.0037 | 0.7616 | 0.1030 | reactive |
+| 0.47 | 0.0077 | 0.6778 | 0.1483 | reactive |
+| 0.50 | 0.0186 | 0.5779 | 0.2016 | reactive |
+| 0.52 | 0.0547 | 0.4641 | 0.2499 | reactive |
+| 0.53 | 0.2691 | 0.2892 | 0.2336 | reactive |
 | 0.54 | 1.0000 | 0.0000 | 0.0000 | CO poisoned |
 | 0.56 | 1.0000 | 0.0000 | 0.0000 | CO poisoned |
 | 0.60 | 1.0000 | 0.0000 | 0.0000 | CO poisoned |
@@ -59,16 +58,21 @@ measure. The rate is CO₂ molecules formed per site and unit time:
 
 Large-lattice literature transitions sit at `y₁ = 0.3874` (Voigt & Ziff 1997,
 continuous) and `y₂ = 0.5256` (Ziff & Brosilow 1992, first-order). As a steady-state
-flux consistency check, CO reacts at the same rate it adsorbs: at `y = 0.50`,
-`y · θ_E = 0.50 × (1 − 0.0191 − 0.5768) = 0.2021` vs `0.2016` counted.
+flux consistency check, CO reacts at the same rate it adsorbs:
+
+- at `y = 0.39`: `y · θ_E = 0.39 × (1 − 0.0003 − 0.9510) = 0.0190` vs `0.0190` counted;
+- at `y = 0.50`: `y · θ_E = 0.50 × (1 − 0.0186 − 0.5779) = 0.2018` vs `0.2016` counted.
 
 Notes when comparing numbers:
 
 - `y = 0.53` lies just above `y₂`; the surface is drifting toward CO poisoning
   (`θ_CO = 0.27`) but has not finished poisoning within 2 × 10⁵ steps.
-- Upstream `Composition` uses step-averaged blocks rather than residence-time
-  weighting; on this 40 × 40 lattice the difference from exact
-  `TimeAveragedComposition` is `O(1/N) ≈ 3 × 10⁻⁴`.
+- **Why `TimeAveragedComposition` matters in ZGB**: because the reaction rate
+  (`1000`) is orders of magnitude larger than adsorption (`~1`), every adsorbed
+  CO sitting next to an O atom lives only a tiny fraction of a normal step
+  duration. Step-averaged `Composition` over-weights those transient
+  pre-reaction states, inflating `θ_CO` by ~75 % near `y₁` (`0.0005` instead of
+  the exact `0.0003` at `y = 0.39`).
 - Using a finite reaction rate (`1000`) instead of instantaneous reaction
   shifts `y₁`/`y₂` slightly relative to the idealised ZGB limit.
 
@@ -80,8 +84,9 @@ pykmclib --config-dir conf model=zgb
 pykmclib -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
 ```
 
-[`conf/model/zgb.yaml`](conf/model/zgb.yaml) writes `analysis_0_Composition.txt`
-and `analysis_1_EventCounter.txt` into the CLI run directory.
+[`conf/model/zgb.yaml`](conf/model/zgb.yaml) writes
+`analysis_0_TimeAveragedComposition.txt` and `analysis_1_EventCounter.txt` into
+the CLI run directory.
 
 ## References
 

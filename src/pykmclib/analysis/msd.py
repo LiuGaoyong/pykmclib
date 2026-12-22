@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
+
 from pykmclib._core.Analysis.OnTheFlyMSD import (
     OnTheFlyMSD as _CoreOnTheFlyMSD,
 )
 from pykmclib.core._coercion import coerce_float
+from pykmclib.core.exceptions import Error
 
 __all__ = ["OnTheFlyMSD"]
 
@@ -25,6 +28,12 @@ class OnTheFlyMSD(_CoreOnTheFlyMSD):
         track_type: str | None = None,
     ) -> None:
         resolved_t_max = coerce_float(t_max)
+        if isinstance(resolved_t_max, float) and not math.isfinite(
+            resolved_t_max
+        ):
+            raise Error(
+                "The 't_max' parameter must be a finite positive number."
+            )
         super().__init__(
             history_steps=history_steps,
             n_bins=n_bins,

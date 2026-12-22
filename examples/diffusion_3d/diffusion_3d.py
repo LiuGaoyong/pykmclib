@@ -23,7 +23,9 @@ Run it with::
 
 References:
   M. Leetmaa and N. V. Skorodumova, Comput. Phys. Commun. 185 (2014) 2340.
+  K. Nakazato and K. Kitahara, Prog. Theor. Phys. 64 (1980) 2261.
   K. W. Kehr, R. Kutner and K. Binder, Phys. Rev. B 23 (1981) 4931.
+  R. A. Tahir-Kheli and R. J. Elliott, Phys. Rev. B 27 (1983) 844.
 """
 
 from __future__ import annotations
@@ -48,9 +50,29 @@ from pykmclib import (
 LATTICE_CONSTANT = 2.782
 # The index of the oxygen site among the basis points of the cell.
 OXYGEN_SITE = 0
-# Simple-cubic lattice-gas tracer correlation factor at c = 0.4
-# (Kehr, Kutner & Binder, Phys. Rev. B 23, 4931 (1981)).
-SC_CORRELATION_FACTOR_C04 = 0.858
+# Exact Bardeen-Herring single-vacancy correlation limit for the simple-cubic
+# lattice (Compaan & Haven 1956; Nakazato & Kitahara 1980).
+SC_VACANCY_LIMIT_F0 = 0.653109
+
+
+def sc_correlation_factor(concentration):
+    """Simple-cubic lattice-gas tracer correlation factor ``f_SC(c)``.
+
+    Uses the closed-form Nakazato & Kitahara (1980) / Tahir-Kheli & Elliott
+    (1983) expression, which is exact in both the dilute (``c -> 0``, ``f = 1``)
+    and dense (``c -> 1``, ``f = 0.653109``) limits and agrees with the Monte
+    Carlo simulations of Kehr, Kutner & Binder (1981) to within ~1% across
+    ``0 <= c <= 1`` (giving ``f_SC(0.4) = 0.883``).
+    """
+    c = float(concentration)
+    if not 0.0 <= c <= 1.0:
+        raise ValueError(f"concentration must lie in [0, 1], got {c}")
+    return 1.0 / (
+        1.0
+        + (2.0 * c / (2.0 - c))
+        * (1.0 - SC_VACANCY_LIMIT_F0)
+        / (2.0 * SC_VACANCY_LIMIT_F0)
+    )
 
 
 def build_configuration(
@@ -58,15 +80,23 @@ def build_configuration(
 ):
     """A fluorite slab with ``size``^3 active cells and random vacancies/dopants.
 
-    :param size: number of active cells along each axis (must be even >= 2 so
+    :param size: number of active cells along each axis (must be even >= 4 so
         the alternating metal sublattice matches across the periodic y/z faces).
     :param vacancy_fraction: fraction of the active oxygen sites that are vacant.
     :param dopant_fraction: fraction of the occupied metal ions replaced by dopants.
     """
-    if size < 2 or size % 2 != 0:
+    if size < 4 or size % 2 != 0:
         raise ValueError(
-            f"size must be an even integer >= 2 to keep the fluorite metal "
-            f"sublattice periodic along y and z (got {size})"
+            f"size must be an even integer >= 4 to keep the fluorite metal "
+            f"sublattice periodic along y and z with distinct neighbours (got {size})"
+        )
+    if not 0.0 < float(vacancy_fraction) < 1.0:
+        raise ValueError(
+            f"vacancy_fraction must lie in (0, 1), got {vacancy_fraction}"
+        )
+    if not 0.0 <= float(dopant_fraction) <= 1.0:
+        raise ValueError(
+            f"dopant_fraction must lie in [0, 1], got {dopant_fraction}"
         )
 
     unit_cell = KMCUnitCell(
@@ -95,7 +125,13 @@ def build_configuration(
 
     oxygen = np.full(len(cells), "W", dtype=object)
     oxygen[active_indices] = "O"
-    n_vacancies = int(vacancy_fraction * len(active_indices))
+    n_vacancies = round(vacancy_fraction * len(active_indices))
+    if not 0 < n_vacancies < len(active_indices):
+        raise ValueError(
+            f"vacancy_fraction={vacancy_fraction} yields {n_vacancies} vacancies "
+            f"on {len(active_indices)} active sites; at least one vacancy and one "
+            "oxygen ion are required"
+        )
     oxygen[rng.choice(active_indices, size=n_vacancies, replace=False)] = "V"
 
     # In this primitive cell of the oxygen sub-lattice only every second metal
@@ -120,6 +156,13 @@ def build_interactions(
     rate_constant=1.0, rate_constant_up=0.9, rate_constant_down=1.1
 ):
     """Six processes: a vacancy swaps place with a neighbouring oxygen ion."""
+    for name, val in (
+        ("rate_constant", rate_constant),
+        ("rate_constant_up", rate_constant_up),
+        ("rate_constant_down", rate_constant_down),
+    ):
+        if float(val) <= 0.0:
+            raise ValueError(f"{name} must be positive, got {val}")
     rate_constants = {
         (1.0, 0.0, 0.0): rate_constant,
         (-1.0, 0.0, 0.0): rate_constant,
@@ -191,7 +234,7 @@ def main(argv=None):
         "--size",
         type=int,
         default=12,
-        help="number of active cells along each axis, even >= 2 (default: %(default)s)",
+        help="number of active cells along each axis, even >= 4 (default: %(default)s)",
     )
     parser.add_argument(
         "--steps",
@@ -276,10 +319,14 @@ def main(argv=None):
 
     # Mean-field blocking factor (1 - c) gives the exact ASEP collective drift
     # along z, while tracer self-diffusion along y is further reduced by the
-    # simple-cubic correlation factor f_SC(0.4) ~ 0.858 (Kehr et al. 1981).
-    blocking = 1.0 - vacancy_fraction
+    # simple-cubic correlation factor f_SC(c) (Nakazato & Kitahara 1980; Kehr
+    # et al. 1981). Use the exact realized vacancy concentration on the active
+    # sublattice.
+    actual_c = configuration.type_counts()["V"] / float(args.size**3)
+    blocking = 1.0 - actual_c
+    f_sc = sc_correlation_factor(actual_c)
     uncorrelated_slope = 2.0 * rate_constant * LATTICE_CONSTANT**2 * blocking
-    correlated_slope = uncorrelated_slope * SC_CORRELATION_FACTOR_C04
+    correlated_slope = uncorrelated_slope * f_sc
     drift_estimate = (
         (rate_constant_down - rate_constant_up) * LATTICE_CONSTANT * blocking
     )
@@ -290,8 +337,8 @@ def main(argv=None):
     )
     print(
         f"Slope along y:          {slope(times, msd_y):6.2f} A^2 per unit time"
-        f" (correlated theory: {correlated_slope:.2f}; uncorrelated:"
-        f" {uncorrelated_slope:.2f})"
+        f" (bulk correlated theory: {correlated_slope:.2f}, f_SC={f_sc:.3f};"
+        f" uncorrelated: {uncorrelated_slope:.2f})"
     )
     print(
         f"Drift velocity along z: {drift:6.3f} A per unit time"

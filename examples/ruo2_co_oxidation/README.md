@@ -76,11 +76,11 @@ standard error):
 | p(CO) (atm) | TOF (site⁻¹ s⁻¹) | O on br | CO on br | O on cus | CO on cus | share of CO cus + O cus |
 | ----------- | ---------------- | ------- | -------- | -------- | --------- | ----------------------- |
 | 1 | 14.0 ± 0.6 | 1.000 | 0.000 | 1.000 | 0.000 | 0.99 |
-| 2 | 48.6 ± 6.0 | 1.000 | 0.000 | 0.999 | 0.001 | 0.99 |
-| 4 | (8.6 ± 8.3) × 10² | 0.999 | 0.001 | 0.953 | 0.046 | 0.96 |
+| 2 | 48.6 ± 5.2 | 1.000 | 0.000 | 0.999 | 0.001 | 0.99 |
+| 4 | (8.6 ± 2.5) × 10² | 0.999 | 0.001 | 0.953 | 0.046 | 0.96 |
 | 7 | (2.08 ± 0.06) × 10⁴ | 0.968 | 0.032 | 0.231 | 0.759 | 0.90 |
 | 10 | (1.38 ± 0.08) × 10⁴ | 0.913 | 0.087 | 0.121 | 0.871 | 0.79 |
-| 15 | (7.47 ± 0.65) × 10³ | 0.853 | 0.147 | 0.036 | 0.958 | 0.81 |
+| 15 | (7.47 ± 0.66) × 10³ | 0.853 | 0.147 | 0.036 | 0.958 | 0.81 |
 | 25 | (2.78 ± 0.45) × 10³ | 0.893 | 0.107 | 0.011 | 0.984 | 0.67 |
 
 ![Turnover frequency and site occupations against the CO pressure](ruo2_co_oxidation.png)
@@ -97,11 +97,14 @@ Comparison at the most active conditions (`600 K`, `1 atm O₂`, `7 atm CO`):
 
 Notes when interpreting the scan:
 
-- **Correlated fluctuations and block errors**: reaction events are correlated
-  through surface-coverage fluctuations rather than independent Poisson counts.
-  Near the active-state onset (`p(CO) = 4 atm`), brief bursts of CO₂ activity
-  produce a large block standard error (`±8.3 × 10²`) that a naive Poisson
-  counting estimate (`±29`) would severely understate.
+- **Correlated fluctuations and ratio-estimator block errors**: reaction events
+  are correlated through surface-coverage fluctuations rather than independent
+  Poisson counts, and equal-step blocks span widely varying physical times
+  `Δt_b` (by >20× near the active-state onset at `p(CO) = 4 atm`).
+  `TurnoverFrequency.tof_error()` therefore uses the exact delta-method
+  ratio-estimator standard error for `∑ N_b / (S ∑ Δt_b)`, yielding
+  `±2.5 × 10²` at `4 atm` (neither understating uncertainty like naive Poisson
+  `±29` nor distorting it via unweighted per-block rate variance `±8.3 × 10²`).
 - **Slow bridge rows**: oxygen leaves bridge sites primarily via
   `CO cus + O br` (`520 s⁻¹`), whereas `CO cus` desorbs at `1.8 × 10⁷ s⁻¹`.
   500 000 steps span less than a millisecond at `p(CO) >= 7 atm`, shorter than

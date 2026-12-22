@@ -120,10 +120,10 @@ Reproducible locally with `uv run python benchmarks/bench_mpi.py --repeats 3`. M
 
 | Workload | 1 core (serial) | 2 cores (speedup) | 4 cores (speedup) | Consistency |
 | :--- | ---: | ---: | ---: | :--- |
-| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.986 s | 0.522 s (**1.89×**, 94%) | 0.454 s (**2.17×**, 54%) | bit-for-bit identical |
-| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.834 s | 0.459 s (**1.81×**, 91%) | 0.364 s (**2.29×**, 57%) | bit-for-bit identical |
-| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.070 s | 0.116 s (**0.61×**, 30%) | 0.231 s (**0.30×**, 8%) | bit-for-bit identical |
-| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 2.132 s | 1.085 s (**1.97×**, 98%) | 0.665 s (**3.21×**, 80%) | bit-for-bit identical |
+| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.965 s | 0.543 s (**1.78×**, 89%) | 0.328 s (**2.94×**, 74%) | bit-for-bit identical |
+| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.891 s | 0.437 s (**2.04×**, 102%) | 0.246 s (**3.63×**, 91%) | bit-for-bit identical |
+| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.067 s | 0.097 s (**0.69×**, 34%) | 0.112 s (**0.59×**, 15%) | bit-for-bit identical |
+| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 1.578 s | 0.794 s (**1.99×**, 99%) | 0.456 s (**3.46×**, 87%) | bit-for-bit identical |
 
 !!! warning "Choosing the Right Parallelism Strategy & RNG"
     - **When to use single-trajectory MPI**: expensive uncached custom rate calculators (multi-body cluster expansions, ML potentials) or very large match lists. Cheap fixed-rate kMC runs faster serially.

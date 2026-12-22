@@ -73,8 +73,10 @@ from pykmclib import (
     KMCProcess,
     KMCRateCalculatorPlugin,
     KMCUnitCell,
+    MPICommons,
     TimeLimitBreaker,
 )
+from pykmclib.core.backend._backend import Configuration as _ExtConfiguration
 
 # Physical constants.
 BOLTZMANN_EV = 8.617333262e-5  # eV / K
@@ -128,6 +130,10 @@ def chemical_potential_co(temperature, pressure):
     :param temperature: in K.
     :param pressure: in Pa.
     """
+    if float(temperature) <= 0.0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
+    if float(pressure) <= 0.0:
+        raise ValueError(f"pressure must be positive, got {pressure}")
     kt = BOLTZMANN_J * temperature
     mass = CO_MASS * ATOMIC_MASS
     wavelength = PLANCK_J / math.sqrt(2.0 * math.pi * mass * kt)
@@ -153,6 +159,10 @@ def impingement_rate(temperature, pressure):
 
 def build_configuration(size=30):
     """The fcc hollow sites of a ``size`` x ``size`` Cu(111) terrace, empty."""
+    if size < 3:
+        raise ValueError(
+            f"size must be >= 3 so periodic nearest neighbours are distinct (got {size})"
+        )
     a = NEIGHBOUR_DISTANCE
     unit_cell = KMCUnitCell(
         cell_vectors=[
@@ -250,6 +260,21 @@ class ClusteringRateCalculator(KMCRateCalculatorPlugin):
     adsorbed_co_partition_function = 10.0
 
     def initialize(self):
+        if float(self.temperature) <= 0.0:
+            raise ValueError(
+                f"temperature must be positive, got {self.temperature}"
+            )
+        if float(self.pressure) <= 0.0:
+            raise ValueError(f"pressure must be positive, got {self.pressure}")
+        if float(self.attempt_frequency) <= 0.0:
+            raise ValueError(
+                f"attempt_frequency must be positive, got {self.attempt_frequency}"
+            )
+        if float(self.adsorbed_co_partition_function) <= 0.0:
+            raise ValueError(
+                "adsorbed_co_partition_function must be positive, "
+                f"got {self.adsorbed_co_partition_function}"
+            )
         self.kt = BOLTZMANN_EV * self.temperature
         self.k_ads = impingement_rate(self.temperature, self.pressure)
         self.mu_co = chemical_potential_co(self.temperature, self.pressure)
@@ -381,12 +406,29 @@ class ReservoirEmpty(KMCBreakerPlugin):
     def __init__(self, step_fraction=STEP_FRACTION):
         super().__init__()
         self.step_fraction = float(step_fraction)
+        self._cpp_config = None
+        self._idx_cu = -1
+        self._idx_cuco = -1
+        self._target_atoms = 0.0
+
+    def setup(self, step, time, configuration):
+        cpp_config = configuration._backend()
+        self._cpp_config = (
+            cpp_config if isinstance(cpp_config, _ExtConfiguration) else None
+        )
+        possible = configuration.possibleTypes()
+        self._idx_cu = int(possible["Cu"])
+        self._idx_cuco = int(possible["CuCO"])
+        self._target_atoms = self.step_fraction * len(configuration)
 
     def evaluate(self, step, time, configuration):
-        counts = configuration.type_counts()
-        return counts["Cu"] + counts["CuCO"] >= self.step_fraction * len(
-            configuration
-        )
+        if self._cpp_config is not None:
+            counts = _ExtConfiguration.particlesPerType(self._cpp_config)
+            adatoms = counts[self._idx_cu] + counts[self._idx_cuco]
+        else:
+            counts = configuration.type_counts()
+            adatoms = counts["Cu"] + counts["CuCO"]
+        return adatoms >= self._target_atoms
 
     def interval(self):
         return 10
@@ -399,20 +441,31 @@ def label_clusters(grid):
     attractively bound in the reduced Table S2 Hamiltonian, matching the
     coordination definition used by :func:`describe`.
 
-    :param grid: a ``size`` x ``size`` array of types.
+    Uses an O(N_occ) periodic breadth-first search over occupied sites.
+
+    :param grid: a ``rows`` x ``cols`` array of types.
     :returns: an integer array with one label per cluster and -1 elsewhere.
     """
+    rows, cols = grid.shape
     occupied = grid != "E"
-    labels = np.where(occupied, np.arange(grid.size).reshape(grid.shape), -1)
-    while True:
-        updated = labels.copy()
-        for di, dj in NEIGHBOURS:
-            neighbour = np.roll(labels, shift=(di, dj), axis=(0, 1))
-            bonded = occupied & (neighbour >= 0)
-            updated = np.where(bonded, np.minimum(updated, neighbour), updated)
-        if np.array_equal(updated, labels):
-            return labels
-        labels = updated
+    labels = np.full((rows, cols), -1, dtype=np.int32)
+    occ_i, occ_j = np.nonzero(occupied)
+    next_label = 0
+    for start_i, start_j in zip(occ_i.tolist(), occ_j.tolist(), strict=True):
+        if labels[start_i, start_j] >= 0:
+            continue
+        labels[start_i, start_j] = next_label
+        stack = [(start_i, start_j)]
+        while stack:
+            ci, cj = stack.pop()
+            for di, dj in NEIGHBOURS:
+                ni = (ci + di) % rows
+                nj = (cj + dj) % cols
+                if occupied[ni, nj] and labels[ni, nj] < 0:
+                    labels[ni, nj] = next_label
+                    stack.append((ni, nj))
+        next_label += 1
+    return labels
 
 
 class ClusterStatistics(KMCAnalysisPlugin):
@@ -424,7 +477,7 @@ class ClusterStatistics(KMCAnalysisPlugin):
 
     def __init__(self, interval=200, time_offset=0.0):
         super().__init__()
-        self.interval = int(interval)
+        self.interval = max(1, int(interval))
         self.time_offset = float(time_offset)
         self.times = []
         self.ejected = []  # per terrace atom
@@ -436,8 +489,10 @@ class ClusterStatistics(KMCAnalysisPlugin):
 
     @staticmethod
     def grid(configuration):
-        size = configuration.cellRepetitions()[0]
-        return np.array(configuration.types()).reshape(size, size)
+        if hasattr(configuration, "types_grid"):
+            return configuration.types_grid()[..., 0, 0]
+        na, nb, _ = configuration.cellRepetitions()
+        return np.array(configuration.types()).reshape(na, nb)
 
     def record(self, time, configuration):
         """Force recording one sample regardless of ``self.interval``."""
@@ -458,6 +513,9 @@ class ClusterStatistics(KMCAnalysisPlugin):
         self.last_grid = grid
 
     def setup(self, step, time, configuration):
+        current_time = time + self.time_offset
+        if self.times and self.times[-1] == current_time:
+            return
         self.record(time, configuration)
 
     def registerStep(self, step, time, configuration):
@@ -466,6 +524,8 @@ class ClusterStatistics(KMCAnalysisPlugin):
         self.record(time, configuration)
 
     def printResults(self, stream=sys.stdout):
+        if not MPICommons.isMaster():
+            return
         names = (
             "time (s)",
             "ejected (ML)",
@@ -508,6 +568,8 @@ def simulate(
               thirds of the step atoms were ejected, at the end of the
               ejection and at the end of the relaxation.
     """
+    if float(relaxation) < 0.0:
+        raise ValueError(f"relaxation must be non-negative, got {relaxation}")
     configuration = build_configuration(size)
     statistics = ClusterStatistics(interval=interval)
     snapshots = []
@@ -518,11 +580,32 @@ def simulate(
         def __init__(self, thresholds):
             super().__init__()
             self.thresholds = list(thresholds)
+            self._cpp_config = None
+            self._idx_cu = -1
+            self._idx_cuco = -1
+            self._n_sites = 1
+
+        def setup(self, step, time, configuration):
+            cpp_config = configuration._backend()
+            self._cpp_config = (
+                cpp_config
+                if isinstance(cpp_config, _ExtConfiguration)
+                else None
+            )
+            possible = configuration.possibleTypes()
+            self._idx_cu = int(possible["Cu"])
+            self._idx_cuco = int(possible["CuCO"])
+            self._n_sites = len(configuration)
 
         def evaluate(self, step, time, configuration):
-            counts = configuration.type_counts()
-            ejected = (counts["Cu"] + counts["CuCO"]) / len(configuration)
-            if self.thresholds and ejected >= self.thresholds[0]:
+            if self._cpp_config is not None:
+                counts = _ExtConfiguration.particlesPerType(self._cpp_config)
+                adatoms = counts[self._idx_cu] + counts[self._idx_cuco]
+            else:
+                counts = configuration.type_counts()
+                adatoms = counts["Cu"] + counts["CuCO"]
+            ejected = adatoms / float(self._n_sites)
+            while self.thresholds and ejected >= self.thresholds[0]:
                 self.thresholds.pop(0)
                 snapshots.append(
                     (
@@ -538,7 +621,10 @@ def simulate(
     def run(model, breakers, seed):
         # A breaker ends the run; the number of steps is only an upper bound.
         control = KMCControlParameters(
-            number_of_steps=50_000_000, dump_interval=50_000_000, seed=seed
+            number_of_steps=50_000_000,
+            dump_interval=50_000_000,
+            analysis_interval=max(1, int(interval)),
+            seed=seed,
         )
         model.run(
             control_parameters=control,
@@ -547,7 +633,9 @@ def simulate(
             quiet=quiet,
         )
 
-    # Stage 1: ejection until the step edge is exhausted.
+    # Stage 1: ejection until the step edge is exhausted. Place Snapshots
+    # before ReservoirEmpty so thresholds crossed on the final step are always
+    # captured before the breaker stops the loop.
     interactions = build_interactions(ejection=True)
     interactions.setRateCalculator(
         ClusteringRateCalculator,
@@ -558,32 +646,39 @@ def simulate(
         configuration=configuration, interactions=interactions
     )
     thresholds = [STEP_FRACTION / 3.0, 2.0 * STEP_FRACTION / 3.0]
-    run(model, breakers=[ReservoirEmpty(), Snapshots(thresholds)], seed=seed)
+    snapshot_plugin = Snapshots(thresholds)
+    run(model, breakers=[snapshot_plugin, ReservoirEmpty()], seed=seed)
     ejection_time = model.simulation_time
     statistics.record(ejection_time, configuration)
-    snapshots.append((ejection_time, ClusterStatistics.grid(configuration)))
+    ejection_grid = ClusterStatistics.grid(configuration)
+    while len(snapshots) < 2:
+        snapshots.append((ejection_time, ejection_grid))
+    snapshots.append((ejection_time, ejection_grid))
 
     # Stage 2: the same configuration continues under a model without ejection.
     # A new model starts its clock at zero, hence the offset of the statistics.
-    statistics.time_offset = ejection_time
-    interactions = build_interactions(ejection=False)
-    interactions.setRateCalculator(
-        ClusteringRateCalculator,
-        ejection=False,
-        ejection_barrier=ejection_barrier,
-    )
-    model = KMCLatticeModel(
-        configuration=configuration, interactions=interactions
-    )
-    relax_time = max(1e-12, float(relaxation) * ejection_time)
-    run(
-        model,
-        breakers=[TimeLimitBreaker(relax_time, interval=10)],
-        seed=seed + 1,
-    )
-    statistics.record(model.simulation_time, configuration)
-    final_time = ejection_time + model.simulation_time
-    snapshots.append((final_time, ClusterStatistics.grid(configuration)))
+    if float(relaxation) > 0.0 and ejection_time > 0.0:
+        statistics.time_offset = ejection_time
+        interactions = build_interactions(ejection=False)
+        interactions.setRateCalculator(
+            ClusteringRateCalculator,
+            ejection=False,
+            ejection_barrier=ejection_barrier,
+        )
+        model = KMCLatticeModel(
+            configuration=configuration, interactions=interactions
+        )
+        relax_time = float(relaxation) * ejection_time
+        run(
+            model,
+            breakers=[TimeLimitBreaker(relax_time, interval=10)],
+            seed=seed + 1,
+        )
+        statistics.record(model.simulation_time, configuration)
+        final_time = ejection_time + model.simulation_time
+        snapshots.append((final_time, ClusterStatistics.grid(configuration)))
+    else:
+        snapshots.append((ejection_time, ejection_grid))
     return statistics, snapshots
 
 
@@ -628,6 +723,12 @@ def plot(statistics, snapshots, filename):
     figure, axes = plt.subplots(
         2, len(snapshots), figsize=(2.9 * len(snapshots), 6.0), dpi=110
     )
+    max_t = max((t for t, _ in snapshots), default=0.0)
+    if max_t >= 1.0e-3:
+        time_scale, time_unit = 1.0e3, "ms"
+    else:
+        time_scale, time_unit = 1.0e6, "us"
+
     a1, a2 = np.array([1.0, 0.0]), np.array([0.5, math.sqrt(3.0) / 2.0])
     for axis, (time, grid) in zip(axes[0], snapshots, strict=True):
         n = grid.shape[0]
@@ -654,7 +755,10 @@ def plot(statistics, snapshots, filename):
         axis.set_aspect("equal")
         axis.set_xticks([])
         axis.set_yticks([])
-        axis.set_title(f"t = {time * 1e6:.0f} us", fontsize=10)
+        fmt = ".2f" if time_unit == "ms" else ".0f"
+        axis.set_title(
+            f"t = {time * time_scale:{fmt}} {time_unit}", fontsize=10
+        )
     axes[0, 0].legend(
         frameon=False,
         fontsize=7,
@@ -666,7 +770,7 @@ def plot(statistics, snapshots, filename):
     for axis in axes[1]:
         axis.remove()
     axis = figure.add_subplot(2, 1, 2)
-    times = np.array(statistics.times) * 1e6
+    times = np.array(statistics.times) * time_scale
     axis.plot(
         times,
         np.array(statistics.ejected) / STEP_FRACTION,
@@ -679,16 +783,16 @@ def plot(statistics, snapshots, filename):
         np.array(statistics.largest) / max_ejected,
         label="largest cluster / ejected atoms",
     )
-    axis.axvline(snapshots[-2][0] * 1e6, color="k", ls="--", lw=0.8)
+    axis.axvline(snapshots[-2][0] * time_scale, color="k", ls="--", lw=0.8)
     axis.text(
-        snapshots[-2][0] * 1e6,
+        snapshots[-2][0] * time_scale,
         1.0,
         " step edge exhausted",
         fontsize=8,
         va="top",
     )
     axis.set_xlabel(
-        "time (us, with the reduced attempt frequency of the model)"
+        f"time ({time_unit}, with the reduced attempt frequency of the model)"
     )
     axis.set_ylim(0.0, 1.05)
     axis.legend(frameon=False, fontsize=8, loc="center right")

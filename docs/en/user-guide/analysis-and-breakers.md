@@ -82,7 +82,7 @@ std_x = msd.stdDev()[0, :cutoff]
 ```
 
 !!! tip "Automatic C++ Fusion"
-    When `OnTheFlyMSD` is the sole analysis plugin with `analysis_interval=1` and `dump_time_interval=None`, `KMCLatticeModel.run()` automatically fuses `propagateTime()`, `singleStep()`, and `msd.registerStep()` into a single C++ loop (`runStepsWithMSD`), achieving **1.35×** higher throughput with bit-for-bit identical histograms and error bars.
+    When `analysis` consists of any combination of `OnTheFlyMSD`, `TimeAveragedComposition`, and `EventCounter` with `analysis_interval=1` and `dump_time_interval=None`, `KMCLatticeModel.run()` automatically fuses `propagateTime()`, `singleStep()`, and plugin updates directly inside C++ (`runStepsWithMSD` / `runStepsFused`), matching the Python loop bit-for-bit with near-zero overhead.
 
 ## Writing a Custom Analysis Plugin
 
@@ -155,7 +155,9 @@ from pykmclib import KMCBreakerPlugin
 
 class PoisonedBreaker(KMCBreakerPlugin):
     def interval(self) -> int:
-        return 10
+        # Check every step for absorbing states so the loop stops before the
+        # next step encounters zero available processes.
+        return 1
 
     def evaluate(self, step, time, configuration) -> bool:
         counts = configuration.type_counts()

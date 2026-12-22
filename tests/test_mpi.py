@@ -234,6 +234,11 @@ def test_serial_default_and_mock_bridge_lifecycle(monkeypatch):
         _Backend.seedRandom(True, 7)
         assert mock_comm.bcasts >= 1
 
+        # _bcast_int exercises distributeToAll on the active communicator.
+        bcasts_before = mock_comm.bcasts
+        assert mpi_mod._bcast_int(123456) == 123456
+        assert mock_comm.bcasts == bcasts_before + 1
+
         # DEVICE RNG must be rejected when MPI size > 1.
         cfg, inter = _make_diffusion_1d(length=10)
         model = KMCLatticeModel(cfg, inter)
@@ -273,7 +278,10 @@ def test_serial_default_and_mock_bridge_lifecycle(monkeypatch):
     _is_multiprocess_mpi() or mpi_info().backend != "bridge",
     reason="Serial bridge CLI test",
 )
-def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
+def test_cli_mpi_false_and_non_master_skips_analysis_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    from pykmclib.cli import main as cli_main
     from pykmclib.cli import run as cli_run
 
     cfg: dict[str, Any] = {
@@ -345,13 +353,16 @@ def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
         ).is_file()
         assert MPICommons.myRank() == 1
 
-    # With mpi="auto" on non-master rank=1, CLI skips writing analysis file.
+    # With mpi="auto" on non-master rank=1, CLI skips writing analysis file
+    # and suppresses --print-config output.
     cfg["mpi"] = "auto"
     with use_mpi(_MockComm(rank=1, size=2)):
         cli_run(cfg, tmp_path / "non_master")
         assert not (
             tmp_path / "non_master" / "analysis_0_TimeAveragedComposition.txt"
         ).exists()
+        assert cli_main(["--print-config", "model=diffusion1d"]) == 0
+        assert capsys.readouterr().out == ""
 
 
 # ---------------------------------------------------------------------------

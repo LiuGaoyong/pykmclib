@@ -130,6 +130,12 @@ date_label: 2026-12-22
     assert parse_override_value("[1, 2, 3]") == [1, 2, 3]
     assert parse_override_value("C:/tmp/out") == "C:/tmp/out"
     assert parse_override_value("dir: with colon") == "dir: with colon"
+    # True YAML 1.2 Core Schema integer rules: no sexagesimal 10:20, decimal 010.
+    assert parse_override_value("10:20") == "10:20"
+    assert parse_override_value("010") == 10
+    assert parse_override_value("0o10") == 8
+    assert parse_override_value("0x10") == 16
+    assert parse_override_value("1_000") == 1000
 
 
 def test_in_process_cli_run_writes_analysis_and_trajectory(tmp_path):
@@ -647,3 +653,119 @@ def test_a_model_is_required(tmp_path):
     result = pykmclib(cwd=tmp_path)
     assert result.returncode != 0
     assert "model" in result.stderr
+
+
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_version_flag(flag, tmp_path):
+    from pykmclib import __version__
+
+    result = pykmclib(flag, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"pykmclib {__version__}"
+    assert run_directories(tmp_path) == []
+
+
+def test_toml_and_cli_dump_time_interval_clears_default_dump_interval(tmp_path):
+    """TOML configs and CLI overrides using dump_time_interval work cleanly."""
+    toml_file = tmp_path / "equidistant.toml"
+    toml_file.write_text(
+        """\
+quiet = true
+
+[model.configuration]
+_target_ = "pykmclib.KMCConfiguration"
+possible_types = ["A", "B"]
+
+[model.configuration.lattice]
+_target_ = "pykmclib.KMCLattice"
+repetitions = [4, 1, 1]
+periodic = [true, false, false]
+
+[model.configuration.lattice.unit_cell]
+_target_ = "pykmclib.KMCUnitCell"
+cell_vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+basis_points = [[0.0, 0.0, 0.0]]
+
+[model.configuration.types]
+_target_ = "pykmclib.cli.site_types"
+default = "A"
+count = 4
+
+[model.interactions]
+_target_ = "pykmclib.KMCInteractions"
+implicit_wildcards = true
+
+[[model.interactions.processes]]
+_target_ = "pykmclib.KMCProcess.site_reaction"
+before = "A"
+after = "B"
+rate_constant = 1.0
+
+[[model.interactions.processes]]
+_target_ = "pykmclib.KMCProcess.site_reaction"
+before = "B"
+after = "A"
+rate_constant = 1.0
+
+[control]
+number_of_steps = 30
+dump_time_interval = 1.0
+seed = 7
+
+[trajectory]
+filename = "eq.xyz"
+type = "xyz"
+""",
+        encoding="utf-8",
+    )
+    out_toml = tmp_path / "out_toml"
+    res = pykmclib("-c", str(toml_file), "-o", str(out_toml), cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert (out_toml / "eq.xyz").read_text(encoding="utf-8").strip()
+
+    # Overriding packaged diffusion1d with control.dump_time_interval clears
+    # the model's dump_interval automatically.
+    out_cli = tmp_path / "out_cli"
+    res_cli = pykmclib(
+        "model=diffusion1d",
+        "control.number_of_steps=50",
+        "control.dump_time_interval=1.0",
+        "control.seed=5",
+        "quiet=true",
+        "-o",
+        str(out_cli),
+        cwd=tmp_path,
+    )
+    assert res_cli.returncode == 0, res_cli.stderr
+    assert (out_cli / "traj.xyz").read_text(encoding="utf-8").strip()
+
+    # Explicitly specifying BOTH dump_interval and dump_time_interval still fails.
+    res_conflict = pykmclib(
+        "model=diffusion1d",
+        "control.number_of_steps=20",
+        "control.dump_interval=10",
+        "control.dump_time_interval=1.0",
+        "quiet=true",
+        "-o",
+        str(tmp_path / "out_conflict"),
+        cwd=tmp_path,
+    )
+    assert res_conflict.returncode != 0
+    assert "can not both be used" in res_conflict.stderr
+
+
+def test_cli_validates_malformed_sections(tmp_path):
+    base = load_config(model="diffusion1d")
+    bad_analysis = dict(base, analysis={"_target_": "pykmclib.OnTheFlyMSD"})
+    with pytest.raises(Error, match="analysis"):
+        run(bad_analysis, tmp_path / "bad_a")
+    bad_breakers = dict(
+        base, breakers={"_target_": "pykmclib.TimeLimitBreaker"}
+    )
+    with pytest.raises(Error, match="breakers"):
+        run(bad_breakers, tmp_path / "bad_b")
+    bad_model = dict(
+        base, model={"interactions": base["model"]["interactions"]}
+    )
+    with pytest.raises(Error, match="configuration"):
+        run(bad_model, tmp_path / "bad_m")

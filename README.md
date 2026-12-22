@@ -46,11 +46,14 @@ with prebuilt wheels on PyPI and conda-forge.
     supporting YAML, TOML, and JSON configs, parameter overrides, and sweeps (`-m`).
 - **Measured C++ & Python speedups** (bit-for-bit identical to `_core`,
   reproducible via `uv run python benchmarks/bench_kmc.py`):
-  - **1.22×–1.35×** faster bare and `OnTheFlyMSD` runs via C++ chunked stepping
+  - **1.25×–1.45×** faster bare and `OnTheFlyMSD` runs via C++ chunked stepping
     (`runSteps` / `runStepsWithMSD`).
-  - **10.5×** faster `config.types()` and **24.1×** faster `config.type_indices()`.
-  - **1.38×** faster `TimeAveragedComposition` runs and **2.65×** faster
-    large-lattice backend setup.
+  - **2.33×** faster `TimeAveragedComposition` runs via C++-fused $O(n_{\text{types}})$
+    `runStepsFused()` tracking (zero overhead vs bare C++ loop!).
+  - **1.51×** faster uncached Python rate callbacks via `PyObject_VectorcallMethod`,
+    interned species string caching, and direct `rate()` dispatch.
+  - **10.5×–14×** faster `config.types()` and **24×+** faster
+    `config.type_indices()`, plus **2.3×–2.65×** faster large-lattice setup.
 - **Cross-platform optional MPI parallelism (`pykmclib[mpi]`)**:
   - Prebuilt PyPI wheels on **Linux, macOS, and Windows** ship a zero-`libmpi`
     runtime bridge (`KMC_MPI_BACKEND=bridge`) compatible with `mpi4py>=3.0` and
@@ -104,10 +107,10 @@ Measured 1-core (serial) vs 2-core vs 4-core scaling on Apple M2 (4 Performance
 
 | Workload | 1 core (serial) | 2 cores (speedup) | 4 cores (speedup) | Consistency |
 | --- | ---: | ---: | ---: | --- |
-| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.986 s | 0.522 s (**1.89×**, 94%) | 0.454 s (**2.17×**, 54%) | bit-for-bit identical |
-| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.834 s | 0.459 s (**1.81×**, 91%) | 0.364 s (**2.29×**, 57%) | bit-for-bit identical |
-| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.070 s | 0.116 s (**0.61×**, 30%) | 0.231 s (**0.30×**, 8%) | bit-for-bit identical |
-| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 2.132 s | 1.085 s (**1.97×**, 98%) | 0.665 s (**3.21×**, 80%) | bit-for-bit identical |
+| Single-traj 3D 2+3-body cluster rate (`10×10×10`, `cutoff=2.2`, 40 steps) | 0.965 s | 0.543 s (**1.78×**, 89%) | 0.328 s (**2.94×**, 74%) | bit-for-bit identical |
+| Single-traj 2D 2+3-body cluster rate (`20×20`, `cutoff=3.5`, 80 steps) | 0.891 s | 0.437 s (**2.04×**, 102%) | 0.246 s (**3.63×**, 91%) | bit-for-bit identical |
+| Single-traj fixed-rate Langmuir (`20×20`, 20,000 steps) | 0.067 s | 0.097 s (**0.69×**, 34%) | 0.112 s (**0.59×**, 15%) | bit-for-bit identical |
+| Multi-replica 2D Ising sweep (8 replicas × 12,000 steps, `PYKMCLIB_MPI=0`) | 1.578 s | 0.794 s (**1.99×**, 99%) | 0.456 s (**3.46×**, 87%) | bit-for-bit identical |
 
 > **Guidance**: KMCLib replicates the lattice on every rank and synchronizes via
 > `MPI_Allreduce` on each step, so **single-trajectory MPI accelerates expensive
@@ -198,8 +201,8 @@ in [docs/en/examples/](docs/en/examples/index.md) and
 | [`ising`](examples/ising/) | 2D Ising spin model | Python (`KMCRateCalculatorPlugin`) and C++ rate calculators, residence-time-weighted order parameters |
 | [`diffusion_3d`](examples/diffusion_3d/) | vacancy diffusion in a fluorite oxide | multi-basis cell, reflecting wall padding, directional `OnTheFlyMSD` (confined, correlated tracer diffusion, ASEP drift) |
 | [`langmuir`](examples/langmuir/) | adsorption and desorption | residence-time-weighted averages (`TimeAveragedComposition`), pure-YAML model |
-| [`zgb`](examples/zgb/) | Ziff–Gulari–Barshad CO oxidation | `Composition`, event counting, custom `KMCBreakerPlugin` |
-| [`ruo2_co_oxidation`](examples/ruo2_co_oxidation/) | CO oxidation at RuO₂(110) from DFT energies | 22 process kinds from Reuter & Scheffler (2006), turnover frequencies with block errors |
+| [`zgb`](examples/zgb/) | Ziff–Gulari–Barshad CO oxidation | C++-fused `TimeAveragedComposition` & `EventCounter`, custom `KMCBreakerPlugin` |
+| [`ruo2_co_oxidation`](examples/ruo2_co_oxidation/) | CO oxidation at RuO₂(110) from DFT energies | 22 process kinds from Reuter & Scheffler (2006), turnover frequencies with ratio-estimator block errors |
 | [`co_induced_clustering`](examples/co_induced_clustering/) | CO-driven clustering of Cu adatoms on Cu(111) (Xu et al., *Science* 2023) | reduced Table S2 cluster-expansion calculator with exact detailed balance, two-stage continued run, `TimeLimitBreaker` |
 
 ```bash

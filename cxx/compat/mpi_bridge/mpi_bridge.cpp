@@ -25,6 +25,9 @@ struct BridgeState {
     int rank = 0;
     int size = 1;
     PyObject *comm = nullptr;
+    PyObject *barrier_fn = nullptr;
+    PyObject *bcast_fn = nullptr;
+    PyObject *allreduce_fn = nullptr;
     PyObject *mpi_int = nullptr;
     PyObject *mpi_double = nullptr;
     PyObject *mpi_sum = nullptr;
@@ -34,10 +37,16 @@ BridgeState g_state;
 
 void release_objects_holding_gil() {
     Py_XDECREF(g_state.comm);
+    Py_XDECREF(g_state.barrier_fn);
+    Py_XDECREF(g_state.bcast_fn);
+    Py_XDECREF(g_state.allreduce_fn);
     Py_XDECREF(g_state.mpi_int);
     Py_XDECREF(g_state.mpi_double);
     Py_XDECREF(g_state.mpi_sum);
     g_state.comm = nullptr;
+    g_state.barrier_fn = nullptr;
+    g_state.bcast_fn = nullptr;
+    g_state.allreduce_fn = nullptr;
     g_state.mpi_int = nullptr;
     g_state.mpi_double = nullptr;
     g_state.mpi_sum = nullptr;
@@ -68,8 +77,18 @@ void kmc_mpi_bridge_set(py::object comm, py::object mpi_int, py::object mpi_doub
         throw py::value_error("MPI communicator Get_rank() must satisfy 0 <= rank < size");
     }
 
+    // Resolve and cache bound collective methods up front (before clearing
+    // prior state) so invalid communicators leave the previous bridge intact
+    // and hot-path collectives avoid repeated attribute lookups.
+    py::object barrier_fn = comm.attr("Barrier");
+    py::object bcast_fn = comm.attr("Bcast");
+    py::object allreduce_fn = comm.attr("Allreduce");
+
     release_objects_holding_gil();
     g_state.comm = comm.inc_ref().ptr();
+    g_state.barrier_fn = barrier_fn.inc_ref().ptr();
+    g_state.bcast_fn = bcast_fn.inc_ref().ptr();
+    g_state.allreduce_fn = allreduce_fn.inc_ref().ptr();
     g_state.mpi_int = mpi_int.is_none() ? nullptr : mpi_int.inc_ref().ptr();
     g_state.mpi_double = mpi_double.is_none() ? nullptr : mpi_double.inc_ref().ptr();
     g_state.mpi_sum = mpi_sum.is_none() ? nullptr : mpi_sum.inc_ref().ptr();
@@ -87,6 +106,9 @@ void kmc_mpi_bridge_clear() {
         release_objects_holding_gil();
     } else {
         g_state.comm = nullptr;
+        g_state.barrier_fn = nullptr;
+        g_state.bcast_fn = nullptr;
+        g_state.allreduce_fn = nullptr;
         g_state.mpi_int = nullptr;
         g_state.mpi_double = nullptr;
         g_state.mpi_sum = nullptr;
@@ -118,16 +140,16 @@ int kmc_mpi_comm_size(MPI_Comm /*comm*/, int *size) {
 }
 
 int kmc_mpi_barrier(MPI_Comm /*comm*/) {
-    if (!g_state.active || g_state.size <= 1 || g_state.comm == nullptr || !Py_IsInitialized()) {
+    if (!g_state.active || g_state.size <= 1 || g_state.barrier_fn == nullptr || !Py_IsInitialized()) {
         return 0;
     }
     py::gil_scoped_acquire gil;
-    py::reinterpret_borrow<py::object>(g_state.comm).attr("Barrier")();
+    py::reinterpret_borrow<py::object>(g_state.barrier_fn)();
     return 0;
 }
 
 int kmc_mpi_bcast(void *buffer, int count, MPI_Datatype datatype, int root, MPI_Comm /*comm*/) {
-    if (!g_state.active || g_state.size <= 1 || g_state.comm == nullptr || count <= 0 || !Py_IsInitialized()) {
+    if (!g_state.active || g_state.size <= 1 || g_state.bcast_fn == nullptr || count <= 0 || !Py_IsInitialized()) {
         return 0;
     }
     if (datatype != MPI_INT) {
@@ -135,7 +157,7 @@ int kmc_mpi_bcast(void *buffer, int count, MPI_Datatype datatype, int root, MPI_
     }
 
     py::gil_scoped_acquire gil;
-    auto comm_obj = py::reinterpret_borrow<py::object>(g_state.comm);
+    auto bcast_fn = py::reinterpret_borrow<py::object>(g_state.bcast_fn);
     auto buf_mv = py::memoryview::from_buffer(
         static_cast<int *>(buffer),
         {static_cast<py::ssize_t>(count)},
@@ -144,16 +166,16 @@ int kmc_mpi_bcast(void *buffer, int count, MPI_Datatype datatype, int root, MPI_
 
     if (has_mpi_dtype(g_state.mpi_int)) {
         auto dtype_obj = py::reinterpret_borrow<py::object>(g_state.mpi_int);
-        comm_obj.attr("Bcast")(py::make_tuple(buf_mv, dtype_obj), py::arg("root") = root);
+        bcast_fn(py::make_tuple(buf_mv, dtype_obj), root);
     } else {
-        comm_obj.attr("Bcast")(buf_mv, py::arg("root") = root);
+        bcast_fn(buf_mv, root);
     }
     return 0;
 }
 
 int kmc_mpi_allreduce(const void *sendbuf, void *recvbuf, int count, MPI_Datatype datatype, MPI_Op op,
                       MPI_Comm /*comm*/) {
-    if (!g_state.active || g_state.size <= 1 || g_state.comm == nullptr || count <= 0 || !Py_IsInitialized()) {
+    if (!g_state.active || g_state.size <= 1 || g_state.allreduce_fn == nullptr || count <= 0 || !Py_IsInitialized()) {
         return 0;
     }
     if (op != MPI_SUM) {
@@ -161,7 +183,7 @@ int kmc_mpi_allreduce(const void *sendbuf, void *recvbuf, int count, MPI_Datatyp
     }
 
     py::gil_scoped_acquire gil;
-    auto comm_obj = py::reinterpret_borrow<py::object>(g_state.comm);
+    auto allreduce_fn = py::reinterpret_borrow<py::object>(g_state.allreduce_fn);
 
     if (datatype == MPI_INT) {
         auto send_mv = py::memoryview::from_buffer(
@@ -176,10 +198,9 @@ int kmc_mpi_allreduce(const void *sendbuf, void *recvbuf, int count, MPI_Datatyp
         if (has_mpi_dtype(g_state.mpi_int) && has_mpi_dtype(g_state.mpi_sum)) {
             auto dtype_obj = py::reinterpret_borrow<py::object>(g_state.mpi_int);
             auto sum_obj = py::reinterpret_borrow<py::object>(g_state.mpi_sum);
-            comm_obj.attr("Allreduce")(py::make_tuple(send_mv, dtype_obj), py::make_tuple(recv_mv, dtype_obj),
-                                       py::arg("op") = sum_obj);
+            allreduce_fn(py::make_tuple(send_mv, dtype_obj), py::make_tuple(recv_mv, dtype_obj), sum_obj);
         } else {
-            comm_obj.attr("Allreduce")(send_mv, recv_mv);
+            allreduce_fn(send_mv, recv_mv);
         }
         return 0;
     }
@@ -197,10 +218,9 @@ int kmc_mpi_allreduce(const void *sendbuf, void *recvbuf, int count, MPI_Datatyp
         if (has_mpi_dtype(g_state.mpi_double) && has_mpi_dtype(g_state.mpi_sum)) {
             auto dtype_obj = py::reinterpret_borrow<py::object>(g_state.mpi_double);
             auto sum_obj = py::reinterpret_borrow<py::object>(g_state.mpi_sum);
-            comm_obj.attr("Allreduce")(py::make_tuple(send_mv, dtype_obj), py::make_tuple(recv_mv, dtype_obj),
-                                       py::arg("op") = sum_obj);
+            allreduce_fn(py::make_tuple(send_mv, dtype_obj), py::make_tuple(recv_mv, dtype_obj), sum_obj);
         } else {
-            comm_obj.attr("Allreduce")(send_mv, recv_mv);
+            allreduce_fn(send_mv, recv_mv);
         }
         return 0;
     }

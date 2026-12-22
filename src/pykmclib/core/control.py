@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
+
 from pykmclib._core.CoreComponents.KMCControlParameters import (
     KMCControlParameters as _CoreKMCControlParameters,
 )
 
 from ._coercion import coerce_float
+from .exceptions import Error
 
 __all__ = ["KMCControlParameters"]
 
@@ -29,12 +32,17 @@ class KMCControlParameters(_CoreKMCControlParameters):
         dump_time_interval: float | None = None,
         rng_type: str | None = None,
     ) -> None:
+        resolved_dti = coerce_float(dump_time_interval)
+        if isinstance(resolved_dti, float) and not math.isfinite(resolved_dti):
+            raise Error(
+                "The 'dump_time_interval' parameter must be a finite positive number."
+            )
         super().__init__(
             number_of_steps=number_of_steps,
             dump_interval=dump_interval,
             analysis_interval=analysis_interval,
             seed=seed,
-            dump_time_interval=coerce_float(dump_time_interval),
+            dump_time_interval=resolved_dti,
             rng_type=rng_type,
         )
 

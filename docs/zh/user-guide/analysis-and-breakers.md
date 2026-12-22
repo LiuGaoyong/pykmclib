@@ -82,7 +82,7 @@ std_x = msd.stdDev()[0, :cutoff]
 ```
 
 !!! tip "自动 C++ 融合加速"
-    当 `OnTheFlyMSD` 是唯一分析插件且 `analysis_interval=1`、`dump_time_interval=None` 时，`KMCLatticeModel.run()` 会自动把 `propagateTime()`、`singleStep()` 与 `msd.registerStep()` 融合进单次 C++ 循环（`runStepsWithMSD`），吞吐提升 **1.35×** 且直方图与标准差逐 bit 完全一致。
+    当 `analysis` 由 `OnTheFlyMSD`、`TimeAveragedComposition` 和/或 `EventCounter` 的任意组合构成且 `analysis_interval=1`、`dump_time_interval=None` 时，`KMCLatticeModel.run()` 会自动把 `propagateTime()`、`singleStep()` 与插件统计融合进单次 C++ 循环（`runStepsWithMSD` / `runStepsFused`），几乎零开销且结果与 Python 路径逐 bit 完全一致。
 
 ## 编写自定义分析插件
 
@@ -153,7 +153,8 @@ from pykmclib import KMCBreakerPlugin
 
 class PoisonedBreaker(KMCBreakerPlugin):
     def interval(self) -> int:
-        return 10
+        # 吸收态终止器需每步检查，避免下一步因无可用过程而抛错
+        return 1
 
     def evaluate(self, step, time, configuration) -> bool:
         counts = configuration.type_counts()

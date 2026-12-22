@@ -52,6 +52,7 @@ from pykmclib import (
     KMCProcess,
     KMCRateCalculatorPlugin,
     KMCUnitCell,
+    MPICommons,
 )
 
 # Process numbers: the positions of the processes in the list given to
@@ -62,6 +63,10 @@ FLIP_DOWN_TO_UP = 1
 
 def build_configuration(size=40, seed=1):
     """A periodic ``size`` x ``size`` lattice: random spins, half of them up."""
+    if size < 3:
+        raise ValueError(
+            f"size must be >= 3 so periodic nearest neighbours are distinct (got {size})"
+        )
     unit_cell = KMCUnitCell(
         cell_vectors=np.eye(3), basis_points=[[0.0, 0.0, 0.0]]
     )
@@ -144,7 +149,10 @@ class IsingRateCalculator(KMCRateCalculatorPlugin):
 
 def rate_calculator(kbt_over_j):
     """An ``IsingRateCalculator`` class for the given temperature."""
-    return IsingRateCalculator.configured(kbt_over_j=float(kbt_over_j))
+    temp = float(kbt_over_j)
+    if temp <= 0.0:
+        raise ValueError(f"kbt_over_j must be positive, got {kbt_over_j}")
+    return IsingRateCalculator.configured(kbt_over_j=temp)
 
 
 class SpinOrder(KMCAnalysisPlugin):
@@ -169,10 +177,16 @@ class SpinOrder(KMCAnalysisPlugin):
         self.sample_abs_m = []
         self.sample_aligned = []
         self._pending = None
+        self._pending_step = None
+        self._up_index = None
 
-    @staticmethod
-    def spins(configuration):
+    def spins(self, configuration):
         """The spins as an array of +1 / -1 with the shape of the lattice."""
+        if self._up_index is not None and hasattr(
+            configuration, "type_indices"
+        ):
+            grid = configuration.type_indices(reshape=True)[..., 0, 0]
+            return np.where(grid == self._up_index, 1, -1)
         size_a, size_b, _ = configuration.cellRepetitions()
         up = np.array(configuration.types()) == "U"
         return np.where(up, 1, -1).reshape(size_a, size_b)
@@ -186,6 +200,21 @@ class SpinOrder(KMCAnalysisPlugin):
         return float(spins.mean()), float(aligned)
 
     def setup(self, step, time, configuration):
+        self.times = []
+        self.magnetisation = []
+        self.aligned_fraction = []
+        self.snapshots = []
+        self.sample_times = []
+        self.sample_weights = []
+        self.sample_abs_m = []
+        self.sample_aligned = []
+        self._pending = None
+        self._pending_step = None
+        self._up_index = (
+            configuration.species_index("U")
+            if hasattr(configuration, "species_index")
+            else None
+        )
         spins = self.spins(configuration)
         mag, aligned = self._measure(spins)
         self.times.append(time)
@@ -193,20 +222,29 @@ class SpinOrder(KMCAnalysisPlugin):
         self.aligned_fraction.append(aligned)
         self.snapshots.append(spins)
         self._pending = (time, abs(mag), aligned)
+        self._pending_step = int(step)
 
     def registerStep(self, step, time, configuration):
+        cur_step = int(step)
         if self._pending is not None:
-            t_prev, abs_m, aligned = self._pending
-            dt = time - t_prev
-            if dt > 0.0:
-                self.sample_times.append(t_prev)
-                self.sample_weights.append(dt)
-                self.sample_abs_m.append(abs_m)
-                self.sample_aligned.append(aligned)
+            # Only record single-step residence time weights when consecutive
+            # steps are observed (analysis_interval == 1).
+            if (
+                self._pending_step is not None
+                and cur_step - self._pending_step == 1
+            ):
+                t_prev, abs_m, aligned = self._pending
+                dt = time - t_prev
+                if dt > 0.0:
+                    self.sample_times.append(t_prev)
+                    self.sample_weights.append(dt)
+                    self.sample_abs_m.append(abs_m)
+                    self.sample_aligned.append(aligned)
             self._pending = None
+            self._pending_step = None
 
-        need_sample = step % self.sampling_interval == 0
-        need_snapshot = step % self.snapshot_interval == 0
+        need_sample = cur_step % self.sampling_interval == 0
+        need_snapshot = cur_step % self.snapshot_interval == 0
         if not (need_sample or need_snapshot):
             return
 
@@ -214,6 +252,7 @@ class SpinOrder(KMCAnalysisPlugin):
         mag, aligned = self._measure(spins)
         if need_sample:
             self._pending = (time, abs(mag), aligned)
+            self._pending_step = cur_step
         if need_snapshot:
             self.times.append(time)
             self.magnetisation.append(mag)
@@ -242,6 +281,8 @@ class SpinOrder(KMCAnalysisPlugin):
         )
 
     def printResults(self, stream=sys.stdout):
+        if not MPICommons.isMaster():
+            return
         stream.write(f"{'time':>15s} {'magnetisation':>15s} {'aligned':>15s}\n")
         for row in zip(
             self.times, self.magnetisation, self.aligned_fraction, strict=True
@@ -286,7 +327,8 @@ def plot(order, exact, filename):
     figure, axes = plt.subplots(
         1, 4, figsize=(11.0, 2.9), dpi=110, width_ratios=[1, 1, 1, 1.5]
     )
-    chosen = [0, len(order.snapshots) // 40, len(order.snapshots) - 1]
+    mid = min(len(order.snapshots) - 1, max(1, len(order.snapshots) // 40))
+    chosen = [0, mid, len(order.snapshots) - 1]
     for axis, index in zip(axes[:3], chosen, strict=True):
         axis.imshow(
             order.snapshots[index],
@@ -361,6 +403,8 @@ def main(argv=None):
         help="write a figure with snapshots (needs matplotlib)",
     )
     args = parser.parse_args(argv)
+    if args.temperature <= 0.0:
+        parser.error("--temperature must be positive")
     if args.calculator == "cpp" and args.temperature != 1.0:
         parser.error("the built-in C++ calculator is written for kT/J = 1")
     args.output_dir.mkdir(parents=True, exist_ok=True)

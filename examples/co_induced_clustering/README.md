@@ -35,7 +35,7 @@ from four on-site and 1NN figures in Table S2 / Fig. S6A of Xu et al. (2023):
 | Fig. 5 | `Cu–Cu` 1NN pair | `−0.22` |
 | Fig. 6 | `CuCO` on-site | `−1.93` |
 | Fig. 19 | `CuCO–CuCO` 1NN pair | `+0.30` |
-| Fig. 21 | `CuCO` adjacent to a bare Cu(111) top + empty hollow 1NN | `+0.17` |
+| Fig. 21 | `CuCO` adjacent to a bare Cu(111) top atom and empty 1NN hollow | `+0.17` |
 
 Because an isolated `CuCO` on the triangular hollow lattice has 6 empty nearest
 neighbours (`6 × +0.17 eV`), rewriting Fig. 21 in terms of occupied neighbours
