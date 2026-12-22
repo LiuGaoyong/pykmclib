@@ -1,14 +1,30 @@
 name: Docs
 
 on:
-  # Runs automatically when a GitHub Release is published manually in the UI.
+  # Refresh GitHub Pages on main whenever docs or public Python API docstrings
+  # change, and on every v* tag push (GitHub Actions ignores `paths` for tags,
+  # so every tag push refreshes the live site and appears directly under Docs).
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "src/pykmclib/**/*.py"
+      - "pyproject.toml"
+      - ".github/workflows/docs.yml"
+  # Validate docs build strictly on PRs (build only, no deployment).
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "src/pykmclib/**/*.py"
+      - ".github/workflows/docs.yml"
+  # Also trigger when a GitHub Release is published manually in the UI.
   release:
     types: [published]
-  # Allows manual deployment anytime (e.g. initial publish before a release).
+  # Allow manual deployment anytime.
   workflow_dispatch:
-  # Invoked by wheels.yml right after github_release succeeds on tag pushes
-  # (GitHub suppresses on: release when a release is created via GITHUB_TOKEN).
-  workflow_call:
 
 permissions:
   contents: read
@@ -16,8 +32,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -41,15 +57,18 @@ jobs:
         run: uv run --no-sync mkdocs build --strict
 
       - name: Configure GitHub Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
   deploy:
     name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

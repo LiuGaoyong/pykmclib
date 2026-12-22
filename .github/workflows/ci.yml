@@ -3,7 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "**/*.md"
+      - ".github/workflows/docs.yml"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "**/*.md"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
   workflow_call: # reused by wheels.yml before publishing releases
 
@@ -60,8 +70,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          # Full CPython 3.10-3.14 coverage on Linux x86_64.
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-latest, python: "3.14" }
+          # Lowest, default, and latest CPython on Linux arm64, macOS, and Windows;
+          # cibuildwheel builds and tests all 3.10-3.14 wheels across every OS on release.
+          - { os: ubuntu-24.04-arm, python: "3.10" }
+          - { os: ubuntu-24.04-arm, python: "3.12" }
+          - { os: ubuntu-24.04-arm, python: "3.14" }
+          - { os: macos-15, python: "3.10" }
+          - { os: macos-15, python: "3.12" }
+          - { os: macos-15, python: "3.14" }
+          - { os: windows-latest, python: "3.10" }
+          - { os: windows-latest, python: "3.12" }
+          - { os: windows-latest, python: "3.14" }
     steps:
       - uses: actions/checkout@v7
 

@@ -52,27 +52,24 @@ uv run mkdocs serve
 
 版本号的唯一真源是 `src/pykmclib/__init__.py` 中的 `__version__`。
 
-1. 更新 `__version__` 与 `CHANGELOG.md`，执行 `uv lock` 刷新锁文件。
-2. 打标签并推送：
+1. 更新 `__version__` 与 `CHANGELOG.md`，执行 `uv lock` 刷新锁文件，先提交并推送 `main` 待日常 `CI` 变绿。
+2. 打标签并推送发版标签：
    ```bash
-   git tag v0.1.0 && git push origin main --tags
+   git tag v0.2.0 && git push origin v0.2.0
    ```
-3. 推送 `v*` 标签后会自动触发 `.github/workflows/wheels.yml`：
-   - 先运行完整的 `.github/workflows/ci.yml` 质量门禁并校验标签与 `__version__` 一致；
-   - 在原生构建机上为 Linux（`manylinux2014` 与 `manylinux_2_28`，`x86_64`/`aarch64`）、macOS（`x86_64`/`arm64`）与 Windows（`x86_64`）构建 CPython 3.10–3.14 wheel 及自包含 sdist；
-   - 通过 Trusted Publishing（`environment: pypi`）自动发布到 PyPI；
-   - 自动创建 GitHub Release 并上传所有 wheel 与 sdist（`github_release`）；
-   - `github_release` 成功后自动串联调用 `.github/workflows/docs.yml`（`deploy_docs`），**随 Release 同步刷新 GitHub Pages 文档**。
+3. 推送 `v*` 标签后会清晰触发两条独立工作流：
+   - **`.github/workflows/wheels.yml`（`Wheels & Release`）**：先运行 `.github/workflows/ci.yml` 门禁并校验标签与 `__version__` 一致，在原生构建机上为 Linux（`manylinux2014` & `manylinux_2_28`，`x86_64`/`aarch64`）、macOS（`x86_64`/`arm64`）与 Windows（`x86_64`）构建 CPython 3.10–3.14 wheel 及 sdist，通过 Trusted Publishing（`environment: pypi`）发布到 PyPI，并创建 GitHub Release 上传全部 36 个分发文件；
+   - **`.github/workflows/docs.yml`（`Docs`）**：在 **Actions → Docs** 中独立构建并部署双语文档至 GitHub Pages。
 
 ---
 
 ## 4. GitHub Pages 仓库配置教程（`liugaoyong.github.io/pykmclib`）
 
-仓库已内置完整的自动化文档 CI：
+仓库将日常 CI、发版打包与双语文档部署清晰拆分为 3 个独立工作流：
 
-- **`.github/workflows/ci.yml`（`docs` 任务）**：每次 PR 和 `main` 推送时执行 `mkdocs build --strict` 校验断链与语法，不发布站点。
-- **`.github/workflows/docs.yml`**：构建中英双语 MkDocs Material 静态站点（根路径 `/` 为英文，`/zh/` 为简体中文），使用官方 `actions/configure-pages@v5`、`actions/upload-pages-artifact@v3` 与 `actions/deploy-pages@v4` 发布至 `github-pages`。
-- **`.github/workflows/wheels.yml`（`deploy_docs` 任务）**：在 `github_release` 后通过 `workflow_call` 直接调用 `docs.yml`（解决 GitHub Actions 使用 `GITHUB_TOKEN` 创建 Release 时不触发其他工作流 `on: release` 事件的限制）；同时 `docs.yml` 也保留了 `on: release: [published]`（网页手动发版触发）与 `workflow_dispatch`（随时手动触发）。
+- **`.github/workflows/ci.yml`（`CI`）**：仅在代码/配置变动时触发（纯文档与 Markdown 修改自动跳过 C++ 编译与测试），运行 Ruff、Pyright、Docs 严格校验、上游校验、MPI 测试与多平台测试矩阵（`ubuntu-latest` 覆盖 CPython 3.10–3.14，`ubuntu-24.04-arm` / `macos-15` / `windows-latest` 覆盖 3.10、3.12、3.14）。
+- **`.github/workflows/wheels.yml`（`Wheels & Release`）**：仅在 `v*` 标签推送、手动 `workflow_dispatch` 以及修改 C++/构建文件的 PR 上运行，日常推 `main` 不再重复跑 `cibuildwheel`。
+- **`.github/workflows/docs.yml`（`Docs`）**：文档或 API 源码 PR 上仅运行 `mkdocs build --strict` 校验不发布；在 `main` 推送修改 `docs/**`、`mkdocs.yml`、`src/pykmclib/**/*.py` 时，以及每次 `v*` 标签推送、网页发布 Release 或 `workflow_dispatch` 时，自动通过 `actions/configure-pages@v6`、`actions/upload-pages-artifact@v5`、`actions/deploy-pages@v5` 刷新中英双语站点（`/` 为英文，`/zh/` 为简体中文）。
 
 ### 在 GitHub 网页端执行一次即可生效的 3 个步骤
 

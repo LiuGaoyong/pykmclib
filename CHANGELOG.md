@@ -20,6 +20,16 @@ All notable releases of `pykmclib` are linked to their corresponding
 - Documented the matching **PyPI** (`cp310–cp314`) and **conda-forge**
   (`py311–py315`: `linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64`, `win-64`)
   prebuilt binary matrices in `README.md` and bilingual installation guides.
+- Reorganized GitHub Actions workflows (`.github/workflows/{ci,wheels,docs}.yml`):
+  - Scoped `wheels.yml` (`Wheels & Release`) to `v*` tag pushes, C++/build PRs,
+    and `workflow_dispatch` (eliminating redundant `cibuildwheel` runs on
+    routine `main` pushes).
+  - Promoted `docs.yml` (`Docs`) to a standalone workflow triggered by `main`
+    docs/API changes, `v*` tag pushes, manual GitHub Releases, and
+    `workflow_dispatch` (plus build-only PR validation).
+  - Added docs-only `paths-ignore` to `ci.yml` and streamlined its non-Linux
+    x86_64 test matrix to CPython 3.10, 3.12, and 3.14 (keeping full 3.10–3.14
+    on `ubuntu-latest` and in `cibuildwheel`).
 
 ## [0.2.0] - 2026-12-22
 

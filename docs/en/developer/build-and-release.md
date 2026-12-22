@@ -52,27 +52,24 @@ uv run mkdocs serve
 
 The single source of truth for version is `__version__` in `src/pykmclib/__init__.py`.
 
-1. Update `__version__` and `CHANGELOG.md`, then refresh `uv.lock` (`uv lock`).
-2. Tag and push:
+1. Update `__version__` and `CHANGELOG.md`, refresh `uv.lock` (`uv lock`), commit, and push `main` first so daily `CI` turns green.
+2. Tag and push the release tag:
    ```bash
-   git tag v0.1.0 && git push origin main --tags
+   git tag v0.2.0 && git push origin v0.2.0
    ```
-3. Pushing a `v*` tag triggers `.github/workflows/wheels.yml`:
-   - Gates on the full `.github/workflows/ci.yml` suite and verifies the tag matches `__version__`.
-   - Builds CPython 3.10–3.14 wheels across Linux (`manylinux2014` & `manylinux_2_28`, `x86_64` & `aarch64`), macOS (`x86_64` & `arm64`), and Windows (`x86_64`), plus the self-contained sdist.
-   - Publishes to PyPI via Trusted Publishing (`environment: pypi`).
-   - Creates the GitHub Release and attaches all wheels + sdist (`github_release`).
-   - Automatically invokes `.github/workflows/docs.yml` (`deploy_docs`) right after `github_release` succeeds so **GitHub Pages updates in lockstep with the Release**.
+3. Pushing a `v*` tag triggers two cleanly separated workflows:
+   - **`.github/workflows/wheels.yml` (`Wheels & Release`)**: gates on `.github/workflows/ci.yml` and tag/`__version__` parity, builds CPython 3.10–3.14 wheels across Linux (`manylinux2014` & `manylinux_2_28`, `x86_64` & `aarch64`), macOS (`x86_64` & `arm64`), and Windows (`x86_64`) plus sdist, publishes to PyPI via Trusted Publishing (`environment: pypi`), and creates the GitHub Release with all 36 artifacts attached.
+   - **`.github/workflows/docs.yml` (`Docs`)**: runs independently under **Actions → Docs** to build and deploy the bilingual MkDocs Material site to GitHub Pages.
 
 ---
 
 ## 4. Configuring GitHub Pages (`https://liugaoyong.github.io/pykmclib/`)
 
-The repository already ships the complete CI automation:
+The repository separates CI, release packaging, and documentation deployment into three focused workflows:
 
-- **`.github/workflows/ci.yml`** (`docs` job): runs `mkdocs build --strict` on every push to `main` and every pull request to catch broken links or syntax issues before release.
-- **`.github/workflows/docs.yml`**: builds the bilingual MkDocs Material site (`/` for English, `/zh/` for Simplified Chinese) and deploys to `github-pages` via `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, and `actions/deploy-pages@v4`.
-- **`.github/workflows/wheels.yml`** (`deploy_docs` job): calls `docs.yml` via `workflow_call` immediately after `github_release` succeeds — working around the GitHub Actions rule that releases created with `GITHUB_TOKEN` do not trigger standalone `on: release` workflows — while `docs.yml` also keeps `on: release: [published]` (for manual releases) and `workflow_dispatch` (for ad-hoc refreshes).
+- **`.github/workflows/ci.yml` (`CI`)**: runs Ruff, Pyright, Docs strict check, upstream checks, MPI tests, and multi-OS build/test (`ubuntu-latest` CPython 3.10–3.14; `ubuntu-24.04-arm`, `macos-15`, and `windows-latest` CPython 3.10, 3.12, 3.14) on code changes (skipping pure docs/Markdown edits).
+- **`.github/workflows/wheels.yml` (`Wheels & Release`)**: runs on `v*` tag pushes, manual `workflow_dispatch`, and PRs touching C++/build files—never wasting `cibuildwheel` runners on routine `main` pushes.
+- **`.github/workflows/docs.yml` (`Docs`)**: runs `mkdocs build --strict` on docs/API PRs (build only), and automatically builds and deploys the bilingual site (`/` for English, `/zh/` for Simplified Chinese) to `github-pages` (`actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`) on every `main` push touching `docs/**`, `mkdocs.yml`, or `src/pykmclib/**/*.py`, on every `v*` tag push, on manual GitHub Releases, and on `workflow_dispatch`.
 
 ### One-Time Repository Settings on GitHub
 
