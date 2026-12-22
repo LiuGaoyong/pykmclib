@@ -37,15 +37,15 @@ pip install "pykmclib[mpi]" impi-rt   # Windows（或安装系统 MS-MPI）
 pip install "pykmclib[examples]"
 ```
 
-## 预编译 Wheel 覆盖平台
+## 预编译二进制覆盖平台
 
-面向 CPython **3.10–3.14** 发布预编译 wheel：
+同时在 **PyPI**（CPython **3.10–3.14** wheel）与 **conda-forge**（Python **3.11–3.15** conda 包）发布预编译二进制包：
 
-| 平台 | 架构 | 说明 |
-| :--- | :--- | :--- |
-| Linux | `x86_64`, `aarch64` | 同时提供 `manylinux2014`（glibc ≥ 2.17）与 `manylinux_2_28`（glibc ≥ 2.28）；不含 `musllinux` |
-| macOS | `x86_64`（10.15+）、`arm64`（11.0+） | 原生支持 Apple Silicon 与 Intel |
-| Windows | `x86_64` | 使用 MSVC C++17 构建 |
+| 平台 | 架构 | PyPI wheel（`cp310–cp314`） | conda-forge（`py311–py315`） |
+| :--- | :--- | :--- | :--- |
+| Linux | `x86_64`, `aarch64` | 同时提供 `manylinux2014`（glibc ≥ 2.17）与 `manylinux_2_28`（glibc ≥ 2.28）；不含 `musllinux` | `linux-64`、`linux-aarch64` |
+| macOS | `x86_64`（10.15+）、`arm64`（11.0+） | 原生支持 Apple Silicon 与 Intel | `osx-64`、`osx-arm64` |
+| Windows | `x86_64` | `win_amd64`（MSVC C++17） | `win-64` |
 
 ## 从源码编译
 

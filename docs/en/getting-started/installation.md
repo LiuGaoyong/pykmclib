@@ -37,15 +37,15 @@ pip install "pykmclib[mpi]" impi-rt   # Windows (or install system MS-MPI)
 pip install "pykmclib[examples]"
 ```
 
-## Supported Prebuilt Wheels
+## Supported Prebuilt Binaries
 
-Prebuilt wheels are published for CPython **3.10–3.14**:
+Prebuilt binary distributions are published on **PyPI** (CPython **3.10–3.14**) and **conda-forge** (Python **3.11–3.15**):
 
-| Platform | Architectures | Notes |
-| :--- | :--- | :--- |
-| Linux | `x86_64`, `aarch64` | Both `manylinux2014` (glibc ≥ 2.17) and `manylinux_2_28` (glibc ≥ 2.28); no `musllinux` wheels |
-| macOS | `x86_64` (10.15+), `arm64` (11.0+) | Native Apple Silicon and Intel wheels |
-| Windows | `x86_64` | Built with MSVC C++17 |
+| Platform | Architectures | PyPI wheels (`cp310–cp314`) | conda-forge (`py311–py315`) |
+| :--- | :--- | :--- | :--- |
+| Linux | `x86_64`, `aarch64` | `manylinux2014` (glibc ≥ 2.17) & `manylinux_2_28` (glibc ≥ 2.28); no `musllinux` | `linux-64`, `linux-aarch64` |
+| macOS | `x86_64` (10.15+), `arm64` (11.0+) | Native Apple Silicon and Intel wheels | `osx-64`, `osx-arm64` |
+| Windows | `x86_64` | `win_amd64` (MSVC C++17) | `win-64` |
 
 ## Building from Source
 

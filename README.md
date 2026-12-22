@@ -118,14 +118,15 @@ Measured 1-core (serial) vs 2-core vs 4-core scaling on Apple M2 (4 Performance
 > mixed Performance/Efficiency core scheduling), 4-core efficiency is higher
 > still. See the [MPI Parallelism Guide](docs/en/user-guide/mpi.md).
 
-Python 3.10 or newer is required. Prebuilt wheels are published for CPython
-3.10–3.14 on:
+Python 3.10 or newer is required. Prebuilt binary distributions are published on
+**PyPI** (CPython 3.10–3.14 wheels) and **conda-forge** (Python 3.11–3.15
+packages):
 
-| Platform | Architectures | Notes |
-| --- | --- | --- |
-| Linux | x86_64, aarch64 (arm64) | both `manylinux2014` (glibc ≥ 2.17) and `manylinux_2_28` (glibc ≥ 2.28); pip picks the right one. No musllinux wheels |
-| macOS | x86_64 (10.15+), arm64 (11.0+) | |
-| Windows | x86_64 | |
+| Platform | Architectures | PyPI wheels (`cp310–cp314`) | conda-forge (`py311–py315`) |
+| --- | --- | --- | --- |
+| Linux | `x86_64`, `aarch64` (`arm64`) | `manylinux2014` (glibc ≥ 2.17) & `manylinux_2_28` (glibc ≥ 2.28); no `musllinux` | `linux-64`, `linux-aarch64` |
+| macOS | `x86_64` (10.15+), `arm64` (11.0+) | `macosx_10_15_x86_64`, `macosx_11_0_arm64` | `osx-64`, `osx-arm64` |
+| Windows | `x86_64` | `win_amd64` | `win-64` |
 
 ## Quick start
 

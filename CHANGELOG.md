@@ -3,6 +3,24 @@
 All notable releases of `pykmclib` are linked to their corresponding
 [PyPI release history](https://pypi.org/project/pykmclib/#history).
 
+## [Unreleased]
+
+### Fixes
+
+- **Upstream functional test CI determinism (`scripts/run_upstream_tests.py`)**:
+  - Pinned wall-clock RNG seeding (`time_seed=True`) to a deterministic default
+    seed (`--functest-seed 2014`, opt-out via `--random-seed`) during
+    `--functests` runs to eliminate ~1% 3-sigma Monte Carlo tail flakes in
+    upstream `Diffusion1DTest` and `TimeStepDistributionTest` without modifying
+    `third_party/KMCLib/` or production behavior, with a regression test in
+    `tests/test_scripts.py`.
+
+### Documentation
+
+- Documented the matching **PyPI** (`cp310–cp314`) and **conda-forge**
+  (`py311–py315`: `linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64`, `win-64`)
+  prebuilt binary matrices in `README.md` and bilingual installation guides.
+
 ## [0.2.0] - 2026-12-22
 
 ### Breaking changes
@@ -269,6 +287,7 @@ Initial alpha release of `pykmclib` on PyPI and conda-forge:
   `py.typed`, generated `_backend.pyi` type stubs, and initial runnable
   examples.
 
+[Unreleased]: https://github.com/LiuGaoyong/pykmclib/compare/v0.2.0...HEAD
 [0.2.0]: https://pypi.org/project/pykmclib/0.2.0/
 [0.1.0]: https://pypi.org/project/pykmclib/0.1.0/
 [0.0.1]: https://pypi.org/project/pykmclib/0.0.1/
