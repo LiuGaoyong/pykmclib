@@ -61,6 +61,44 @@ if sys.platform == "win32":
     )
 
 
+_DEFAULT_FUNCTEST_SEED = 2014
+
+
+@contextlib.contextmanager
+def _deterministic_time_seed(seed: int | None) -> Iterator[None]:
+    """Replace wall-clock RNG seeding (``time_seed=True``) with a fixed seed.
+
+    Upstream functional tests such as ``Diffusion1DTest`` and
+    ``TimeStepDistributionTest`` omit ``seed`` (triggering wall-clock seeding)
+    and then assert 3-sigma Monte Carlo bounds on a single run, which
+    statistically fails ~1% of CI runs even when the KMC engine is exact.
+    Overriding only ``time_seed=True`` calls leaves explicit seeds in all other
+    functional tests untouched while keeping ``third_party/KMCLib/`` frozen.
+    """
+    if seed is None:
+        yield
+        return
+
+    from typing import Any
+
+    from pykmclib.core.backend import Backend
+
+    backend_mod: Any = Backend
+    original = backend_mod.seedRandom
+
+    def _seeded(time_seed: bool, value: int) -> None:
+        if time_seed:
+            original(False, seed)
+        else:
+            original(False, value)
+
+    backend_mod.seedRandom = _seeded
+    try:
+        yield
+    finally:
+        backend_mod.seedRandom = original
+
+
 def alias_kmclib() -> None:
     """Make ``import KMCLib...`` resolve to pykmclib, without re-executing modules."""
     import pykmclib
@@ -241,24 +279,41 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="treat known-failing tests as failures",
     )
+    parser.add_argument(
+        "--functest-seed",
+        type=int,
+        default=_DEFAULT_FUNCTEST_SEED,
+        help=(
+            "deterministic RNG seed substituted for wall-clock seeding "
+            f"(seed=None) during --functests (default: {_DEFAULT_FUNCTEST_SEED})"
+        ),
+    )
+    parser.add_argument(
+        "--random-seed",
+        action="store_true",
+        help="keep upstream wall-clock seeding (seed=None) during --functests",
+    )
     args = parser.parse_args(argv)
 
     alias_kmclib()
 
     failures: list[str] = []
     if args.functests:
-        for name, directory, suite in collect_functests(args.filter):
-            # Upstream runs each functional test from its own directory because
-            # some of them load config.py by relative path; copy the directory to
-            # scratch space so the vendored tree stays pristine.
-            with tempfile.TemporaryDirectory(
-                prefix="pykmclib-functest-"
-            ) as tmpdir:
-                scratch = Path(tmpdir)
-                shutil.copytree(directory, scratch, dirs_exist_ok=True)
-                failures.extend(
-                    run_suite(suite, name, args.strict, workdir=scratch)
-                )
+        functest_seed = None if args.random_seed else args.functest_seed
+        with _deterministic_time_seed(functest_seed):
+            for name, directory, suite in collect_functests(args.filter):
+                # Upstream runs each functional test from its own directory
+                # because some of them load config.py by relative path; copy
+                # the directory to scratch space so the vendored tree stays
+                # pristine.
+                with tempfile.TemporaryDirectory(
+                    prefix="pykmclib-functest-"
+                ) as tmpdir:
+                    scratch = Path(tmpdir)
+                    shutil.copytree(directory, scratch, dirs_exist_ok=True)
+                    failures.extend(
+                        run_suite(suite, name, args.strict, workdir=scratch)
+                    )
     else:
         for suite in collect_units(args.filter):
             failures.extend(

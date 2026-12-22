@@ -45,3 +45,37 @@ def test_check_reports_files_without_upstream_counterpart(
 
     assert gen_python_layer.main(["--check"]) == 1
     assert "Utilities/Stray.py" in capsys.readouterr().out.replace("\\", "/")
+
+
+def test_upstream_runner_deterministic_time_seed():
+    runner_path = REPO_ROOT / "scripts" / "run_upstream_tests.py"
+    spec = importlib.util.spec_from_file_location(
+        "run_upstream_tests", runner_path
+    )
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+
+    from pykmclib.core.backend import Backend
+
+    original = Backend.seedRandom
+    Backend.seedRandom(False, 2014)
+    expected_2014 = [Backend.randomDouble01() for _ in range(5)]
+    Backend.seedRandom(False, 77)
+    expected_77 = [Backend.randomDouble01() for _ in range(5)]
+
+    with runner._deterministic_time_seed(2014):
+        # Wall-clock seeding (time_seed=True) is pinned to the fixed seed.
+        Backend.seedRandom(True, 1)
+        run1 = [Backend.randomDouble01() for _ in range(5)]
+        Backend.seedRandom(True, 999)
+        run2 = [Backend.randomDouble01() for _ in range(5)]
+        assert run1 == expected_2014
+        assert run2 == expected_2014
+
+        # Explicit seeds (time_seed=False) remain untouched.
+        Backend.seedRandom(False, 77)
+        explicit = [Backend.randomDouble01() for _ in range(5)]
+        assert explicit == expected_77
+
+    assert Backend.seedRandom is original
