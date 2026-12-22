@@ -22,7 +22,7 @@ Apple Silicon（macOS arm64，Python 3.12）实测对比：
 | 未缓存 Python 速率回调（40×40，2 万步） | 0.565 s（35.4 ksteps/s） | **0.483 s**（41.4 ksteps/s） | **1.17×** | `std::memcpy` 零拆装箱 `(N, 3)` `float64` 数组直传 |
 | 30³（27,000 格点）晶格与后端初始化 | 0.111 s（110.7 ms） | **0.042 s**（41.7 ms） | **2.65×** | C++ NumPy `Configuration` 重载构造 + `_StdVector` 零 `deepcopy` |
 
-## 多核 MPI 对比加速（`v0.1.1`）
+## 多核 MPI 对比加速（`v0.2.0`）
 
 在仓库根目录执行以下命令可复现 1 核（串行）vs 2 核 vs 4 核 MPI 扩展性测试（需安装 `mpi4py` 与 `mpirun`/`mpiexec`）：
 

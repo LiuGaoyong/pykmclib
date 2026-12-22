@@ -3,7 +3,25 @@
 All notable releases of `pykmclib` are linked to their corresponding
 [PyPI release history](https://pypi.org/project/pykmclib/#history).
 
-## [0.1.1] - Unreleased
+## [0.2.0] - 2026-12-22
+
+### Breaking changes
+
+- **Replaced `hydra-core` CLI backend with a lightweight multi-format config
+  engine (YAML, TOML, JSON)**:
+  - Removed `hydra-core`, `omegaconf`, and `antlr4-python3-runtime` from
+    runtime dependencies (eliminating the Python 3.14 `hydra-core>=1.4.0rc3`
+    pre-release constraint and unblocking Python 3.14/3.15 on conda-forge).
+    Runtime dependencies are now `numpy>=1.21`, `pyyaml>=6.0`, and
+    `tomli>=2.0; python_version < '3.11'` (using stdlib `tomllib` on
+    Python >= 3.11 and stdlib `json`).
+  - Run metadata snapshots moved from `.hydra/` to `.pykmclib/config.yaml`,
+    and `--cfg job` is replaced by `--print-config`. Hydra third-party plugins
+    (`hydra-submitit-launcher`, `hydra-optuna-sweeper`, `range(...)` sweepers)
+    are no longer built in; all documented `pykmclib` CLI workflows
+    (`model=<name>`, `--config-dir`, `-m`/`--multirun`, `key.subkey=value`,
+    `${var}` interpolation, `_target_`/`_class_`, and `hydra.run.dir` /
+    `hydra.sweep.dir` aliases) remain supported.
 
 ### Added
 
@@ -31,13 +49,7 @@ All notable releases of `pykmclib` are linked to their corresponding
   - Added `benchmarks/bench_mpi.py` (1-core vs 2-core vs 4-core MPI scaling and
     bit-for-bit consistency verification), `tests/test_mpi.py`, and bilingual
     MPI documentation (`docs/{en,zh}/user-guide/mpi.md`).
-- **Built-in multi-format CLI replacing `hydra-core` (YAML, TOML, JSON)**:
-  - Removed `hydra-core`, `omegaconf`, and `antlr4-python3-runtime` runtime
-    dependencies (eliminating the Python 3.14 `hydra-core>=1.4.0rc3`
-    pre-release constraint and unblocking Python 3.14/3.15 on conda-forge);
-    runtime dependencies are now `numpy>=1.21`, `pyyaml>=6.0`, and
-    `tomli>=2.0; python_version < '3.11'` (using stdlib `tomllib` on
-    Python >= 3.11 and stdlib `json`).
+- **Multi-format CLI configuration support (YAML, TOML, JSON)**:
   - Added `pykmclib.cli.config` (and public `pykmclib.cli.load_config`) with
     YAML 1.2 Core Schema scalar loading (preventing chemical species like `NO`
     from becoming booleans and scientific notation like `1e5`/`1e-5` from
@@ -45,9 +57,9 @@ All notable releases of `pykmclib` are linked to their corresponding
     interpolation, `???` required-field checks, `_target_`/`_class_`
     instantiation, and `-m`/`--multirun` Cartesian sweeps.
   - Added direct config file invocation (`pykmclib -c sim.{yaml,toml,json}` or
-    positional `pykmclib sim.toml`), `-o`/`--output-dir` (keeping
-    `hydra.run.dir` / `hydra.sweep.dir` as backward-compatible aliases),
-    `--print-config`, and `.pykmclib/config.yaml` run snapshots.
+    positional `pykmclib sim.toml`), `-o`/`--output-dir` (with `output_dir=...`
+    and backward-compatible `hydra.run.dir` / `hydra.sweep.dir` aliases), and
+    `--print-config`.
 
 ### Fixes
 
@@ -257,6 +269,6 @@ Initial alpha release of `pykmclib` on PyPI and conda-forge:
   `py.typed`, generated `_backend.pyi` type stubs, and initial runnable
   examples.
 
-[0.1.1]: https://github.com/LiuGaoyong/pykmclib/compare/v0.1.0...HEAD
+[0.2.0]: https://pypi.org/project/pykmclib/0.2.0/
 [0.1.0]: https://pypi.org/project/pykmclib/0.1.0/
 [0.0.1]: https://pypi.org/project/pykmclib/0.0.1/

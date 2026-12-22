@@ -14,7 +14,7 @@ subtree), bound with **pybind11** and built with **scikit-build-core + CMake**,
 with prebuilt wheels on PyPI and conda-forge.
 
 - **Bilingual Documentation**: [English](https://liugaoyong.github.io/pykmclib/) | [简体中文](https://liugaoyong.github.io/pykmclib/zh/)
-- **Status**: `0.1.1` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass
+- **Status**: `0.2.0` (alpha). Of upstream KMCLib's 190 unit tests, 187 pass
   and 3 are known platform/NumPy/timing failures (see
   [porting-notes.md](docs/en/developer/porting-notes.md)); all 8 end-to-end
   upstream functional tests pass.

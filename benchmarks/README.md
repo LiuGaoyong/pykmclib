@@ -22,7 +22,7 @@ uv run python benchmarks/bench_kmc.py
 | Uncached Python rate callback 40×40 (20,000 steps) | 0.565 s (35.4 ksteps/s) | **0.483 s** (41.4 ksteps/s) | **1.17×** | Zero-boxing `(N, 3)` `float64` `ndarray` via `std::memcpy` |
 | Large 30³ (27,000 sites) lattice + backend setup | 0.111 s (110.7 ms) | **0.042 s** (41.7 ms) | **2.65×** | C++ NumPy `Configuration` constructor + zero-`deepcopy` `_StdVector` |
 
-## MPI Scaling Benchmarks (`v0.1.1`, 1 vs 2 vs 4 cores)
+## MPI Scaling Benchmarks (`v0.2.0`, 1 vs 2 vs 4 cores)
 
 Run from the repository root (requires `mpi4py` and `mpirun`/`mpiexec`):
 
