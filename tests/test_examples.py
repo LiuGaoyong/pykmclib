@@ -1,4 +1,4 @@
-"""The scripts and the Hydra configurations in ``examples/`` run.
+"""The scripts and the CLI configurations in ``examples/`` run.
 
 Every test runs a very short simulation.
 """
@@ -36,7 +36,7 @@ SCRIPTS = {
     "co_induced_clustering": (["--size", "8"], ["clusters.data", "final.txt"]),
 }
 
-# Example -> overrides that shrink the model of its Hydra configuration.
+# Example -> overrides that shrink the model of its CLI configuration.
 CONFIGURATIONS = {
     "ising": ["model.configuration.size=10", "control.analysis_interval=100"],
     "diffusion_3d": ["model.configuration.size=4"],
@@ -109,10 +109,11 @@ def test_configuration_runs(name, tmp_path):
             "pykmclib.cli",
             "--config-dir",
             "conf",
+            "--output-dir",
+            str(tmp_path),
             f"model={name}",
             "control.number_of_steps=300",
             "control.dump_interval=300",
-            f"hydra.run.dir={tmp_path.as_posix()}",
             *CONFIGURATIONS[name],
         ],
         cwd=EXAMPLES / name,

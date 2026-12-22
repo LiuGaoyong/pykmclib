@@ -3,7 +3,7 @@
 Seven lattice kinetic Monte Carlo models, each in its own directory with a
 runnable script, a README comparing the simulation against an exact analytical
 result or primary literature, and (except for the first, which ships inside
-`pykmclib/cli/conf`) a Hydra configuration for the `pykmclib` command. The first
+`pykmclib/cli/conf`) a YAML configuration for the `pykmclib` command. The first
 three are adapted from the
 [KMCLib manual](http://leetmaa.github.io/KMCLib/manual-v1.1/); the remaining
 four are surface models from the literature.
@@ -57,7 +57,7 @@ Without `matplotlib`, `--plot` prints a short notice and exits cleanly.
 
 ## Running the configurations
 
-Every model also runs through the `pykmclib` Hydra command, supporting
+Every model also runs through the `pykmclib` CLI command, supporting
 overrides and parameter sweeps (`-m`):
 
 ```bash
@@ -89,7 +89,7 @@ def main(argv=None):            # run, analyse, compare
 ```
 
 `build_configuration` and `build_interactions` are the same callables
-referenced by the Hydra YAML files, so one model definition drives both
+referenced by the CLI YAML files, so one model definition drives both
 standalone Python scripts and CLI sweeps.
 
 ## References

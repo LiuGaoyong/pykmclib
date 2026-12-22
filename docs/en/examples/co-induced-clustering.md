@@ -41,7 +41,7 @@ python examples/co_induced_clustering/co_induced_clustering.py --plot
 # Higher barrier (0.30 eV)
 python examples/co_induced_clustering/co_induced_clustering.py --ejection-barrier 0.30 --plot
 
-# Hydra CLI sweep over ejection barriers
+# CLI sweep over ejection barriers
 cd examples/co_induced_clustering
 pykmclib -m --config-dir conf model=co_induced_clustering model.rate_calculator.ejection_barrier=0.20,0.30,0.35
 ```

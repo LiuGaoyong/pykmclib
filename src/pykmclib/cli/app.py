@@ -1,49 +1,46 @@
-"""Command line interface: run a lattice KMC simulation from a Hydra configuration.
+"""Command line interface: run a lattice KMC simulation from YAML, TOML, or JSON.
 
 Usage::
 
     pykmclib model=diffusion1d                       # the packaged example
     pykmclib model=diffusion1d control.seed=7        # override any value
     pykmclib -m model=diffusion1d control.seed=1,2,3 # one run per value
+    pykmclib -c simulation.toml -o ./run_out         # direct TOML / JSON / YAML file
     pykmclib model=script configuration_script=config.py interactions_script=processes.py
     pykmclib --config-dir ./conf model=my_model      # models from your own directory
 
-The configuration is composed by `Hydra <https://hydra.cc>`_ from the YAML files
-in ``pykmclib/cli/conf``.  Every object of the simulation is described by its
-constructor (``_target_``) and built with ``hydra.utils.instantiate``, so a
-model is either declared entirely in YAML or loaded from KMCLib style Python
-scripts through ``KMCConfigurationFromScript`` / ``KMCInteractionsFromScript``.
+Every object of the simulation is described by its constructor (``_target_``)
+and instantiated recursively, so a model can be declared entirely in YAML,
+TOML, or JSON, delegate to local Python helper functions, or load KMCLib-style
+Python scripts through ``KMCConfigurationFromScript`` /
+``KMCInteractionsFromScript``.
 
-The trajectory and the results of the analysis plugins are written to the
-Hydra output directory of the run (``outputs/<date>/<time>`` by default).
-
-Hydra (``hydra-core``) is a dependency of pykmclib.  Python 3.14 needs
-hydra-core 1.4 or newer; the requirements of pykmclib select a suitable version.
+The trajectory, analysis plugin outputs, and resolved configuration snapshot
+(``.pykmclib/config.yaml``) are written to the run output directory
+(``outputs/<date>/<time>`` by default, or ``--output-dir`` / ``-o``).
 """
 
 from __future__ import annotations
 
+import argparse
+import datetime as _dt
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-__all__ = ["main", "run", "site_types"]
+from pykmclib.core.exceptions import Error
 
-_MISSING_HYDRA = """\
-The pykmclib command line interface needs hydra-core, a dependency of pykmclib
-that is not installed.  Install it with:
+from .config import (
+    dump_yaml,
+    expand_sweep,
+    instantiate,
+    load_config,
+    resolve_dotted,
+)
 
-    pip install hydra-core
-"""
-
-_OLD_HYDRA = """\
-hydra-core {version} does not work on Python 3.14 or newer; version 1.4 is needed.
-Upgrade it with:
-
-    pip install --upgrade "hydra-core>=1.4.0rc3"
-"""
+__all__ = ["load_config", "main", "run", "site_types"]
 
 
 def site_types(
@@ -77,7 +74,7 @@ def site_types(
 
 
 def _rate_calculator(spec: Any) -> Any:
-    """Resolve ``model.rate_calculator`` from YAML.
+    """Resolve ``model.rate_calculator`` from a configuration mapping or string.
 
     Supported forms:
     - Name of a built-in C++ calculator (e.g. ``"IsingTestCalculator"``).
@@ -89,63 +86,82 @@ def _rate_calculator(spec: Any) -> Any:
     """
     if isinstance(spec, str):
         if "." in spec:
-            from hydra.utils import get_class
-
-            return get_class(spec)
+            return resolve_dotted(spec)
         return spec
 
     if isinstance(spec, Mapping):
         if "_target_" in spec:
-            from hydra.utils import instantiate
-
-            return instantiate(spec, _convert_="all")
+            return instantiate(spec)
         if "_class_" in spec:
-            from hydra.utils import get_class
-            from omegaconf import OmegaConf
-
             from pykmclib.plugins.rate_calculator import (
                 configure_rate_calculator,
             )
 
-            plain = (
-                OmegaConf.to_container(spec, resolve=True)
-                if OmegaConf.is_config(spec)
-                else dict(spec)
-            )
-            if not isinstance(plain, dict):
-                raise TypeError(
-                    "rate_calculator mapping with '_class_' must resolve to a dict"
-                )
+            plain = {
+                str(key): instantiate(value) for key, value in spec.items()
+            }
             target = plain.pop("_class_")
-            cls = get_class(str(target))
-            params = {str(key): value for key, value in plain.items()}
-            return configure_rate_calculator(cls, **params)
+            cls = resolve_dotted(str(target))
+            return configure_rate_calculator(cls, **plain)
 
     return spec
 
 
-def run(cfg: Any, output_dir: str | os.PathLike[str]) -> Any:
+def _normalize_optional_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    return text if text != "" else None
+
+
+def run(
+    cfg: Mapping[str, Any],
+    output_dir: str | os.PathLike[str],
+    *,
+    save_config: bool = False,
+) -> Any:
     """Build the model described by ``cfg``, run it, and write the results to ``output_dir``.
 
-    :param cfg: The composed configuration (see ``pykmclib/cli/conf/config.yaml``).
+    :param cfg: The composed configuration mapping (see
+        ``pykmclib/cli/conf/config.yaml``).
     :param output_dir: The directory for the trajectory and the analysis results.
+    :param save_config: When ``True``, save the resolved configuration snapshot
+        to ``<output_dir>/.pykmclib/config.yaml`` on the master MPI rank.
     :returns: The ``KMCLatticeModel`` after the run.
     """
-    from hydra.utils import instantiate
-
     from pykmclib import KMCLatticeModel, MPICommons
     from pykmclib.core.mpi import _scoped_mpi_mode
+
+    if not isinstance(cfg, Mapping):
+        raise TypeError(f"cfg must be a mapping, got {type(cfg).__name__}.")
+    model_cfg = cfg.get("model")
+    if not isinstance(model_cfg, Mapping):
+        raise Error("Configuration is missing a valid 'model' mapping.")
+    control_cfg = cfg.get("control")
+    if not isinstance(control_cfg, Mapping):
+        raise Error("Configuration is missing a valid 'control' mapping.")
+    traj_cfg = cfg.get("trajectory") or {}
+    if not isinstance(traj_cfg, Mapping):
+        raise Error("Configuration 'trajectory' section must be a mapping.")
 
     mpi_setting = cfg.get("mpi", "auto")
     with _scoped_mpi_mode(mpi_setting):
         out_path = Path(output_dir)
-        out_path.mkdir(parents=True, exist_ok=True)
+        if MPICommons.isMaster():
+            out_path.mkdir(parents=True, exist_ok=True)
+            if save_config:
+                meta_dir = out_path / ".pykmclib"
+                meta_dir.mkdir(parents=True, exist_ok=True)
+                (meta_dir / "config.yaml").write_text(
+                    dump_yaml(cfg), encoding="utf-8"
+                )
+        MPICommons.barrier()
 
-        # The upstream front end checks its arguments against builtin containers,
-        # so OmegaConf nodes are converted to plain lists and dicts.
-        configuration = instantiate(cfg.model.configuration, _convert_="all")
-        interactions = instantiate(cfg.model.interactions, _convert_="all")
-        rate_spec = cfg.model.get("rate_calculator")
+        configuration = instantiate(model_cfg["configuration"])
+        interactions = instantiate(model_cfg["interactions"])
+        rate_spec = model_cfg.get("rate_calculator")
+        if isinstance(rate_spec, str) and rate_spec == "":
+            rate_spec = None
         if rate_spec is not None:
             interactions.setRateCalculator(
                 rate_calculator=_rate_calculator(rate_spec)
@@ -154,29 +170,30 @@ def run(cfg: Any, output_dir: str | os.PathLike[str]) -> Any:
             configuration=configuration, interactions=interactions
         )
 
-        control_parameters = instantiate(cfg.control, _convert_="all")
+        control_parameters = instantiate(control_cfg)
         analysis = [
-            instantiate(plugin, _convert_="all")
-            for plugin in (cfg.get("analysis") or ())
+            instantiate(plugin) for plugin in (cfg.get("analysis") or ())
         ]
         breakers = [
-            instantiate(plugin, _convert_="all")
-            for plugin in (cfg.get("breakers") or ())
+            instantiate(plugin) for plugin in (cfg.get("breakers") or ())
         ]
 
-        trajectory_filename = cfg.trajectory.filename
+        trajectory_filename = _normalize_optional_str(traj_cfg.get("filename"))
         if trajectory_filename is not None:
-            trajectory_path = out_path / str(trajectory_filename)
+            trajectory_path = out_path / trajectory_filename
             if MPICommons.isMaster():
                 trajectory_path.parent.mkdir(parents=True, exist_ok=True)
             MPICommons.barrier()
             trajectory_filename = str(trajectory_path)
 
+        trajectory_type = (
+            _normalize_optional_str(traj_cfg.get("type")) or "lattice"
+        )
         quiet = bool(cfg.get("quiet", False))
         model.run(
             control_parameters=control_parameters,
             trajectory_filename=trajectory_filename,
-            trajectory_type=cfg.trajectory.type,
+            trajectory_type=trajectory_type,
             analysis=analysis or None,
             breakers=breakers or None,
             quiet=quiet,
@@ -195,52 +212,181 @@ def run(cfg: Any, output_dir: str | os.PathLike[str]) -> Any:
         return model
 
 
-def _version_tuple(version: str) -> tuple[int, ...]:
-    """The leading ``(major, minor)`` of a version string."""
-    parts: list[int] = []
-    for part in version.split(".")[:2]:
-        digits = "".join(character for character in part if character.isdigit())
-        parts.append(int(digits or 0))
-    return tuple(parts)
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pykmclib",
+        description=(
+            "Run lattice kinetic Monte Carlo simulations from YAML, TOML, or "
+            "JSON configuration files."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  pykmclib model=diffusion1d control.seed=7\n"
+            "  pykmclib -c simulation.toml -o ./run_out\n"
+            "  pykmclib -m --config-dir ./conf model=ising "
+            "model.rate_calculator.kbt_over_j=0.9,1.0,1.1\n"
+            "  pykmclib --print-config model=diffusion1d"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        dest="config_file",
+        default=None,
+        help="Path to a standalone YAML, TOML, or JSON configuration file.",
+    )
+    parser.add_argument(
+        "-cd",
+        "--config-dir",
+        dest="config_dir",
+        default=None,
+        help=(
+            "Directory searched for model/<name>.{yaml,yml,toml,json} "
+            "(and optional config.*) before the packaged defaults."
+        ),
+    )
+    parser.add_argument(
+        "-o",
+        "--output-dir",
+        dest="output_dir",
+        default=None,
+        help=(
+            "Output directory for trajectories, analysis tables, and "
+            ".pykmclib/config.yaml (defaults to outputs/<date>/<time>)."
+        ),
+    )
+    parser.add_argument(
+        "-m",
+        "--multirun",
+        action="store_true",
+        help=(
+            "Expand comma-separated override values into a Cartesian product "
+            "of runs under multirun/<date>/<time>/<index>."
+        ),
+    )
+    parser.add_argument(
+        "--print-config",
+        action="store_true",
+        help="Print the composed, interpolated configuration as YAML and exit.",
+    )
+    parser.add_argument(
+        "items",
+        nargs="*",
+        metavar="[CONFIG_FILE] [KEY=VALUE ...]",
+        help=(
+            "Optional standalone config file path followed by key.subkey=value "
+            "overrides (for example model=diffusion1d control.seed=7)."
+        ),
+    )
+    return parser
 
 
-def _hydra_problem(
-    hydra_version: str, python_version: tuple[int, ...]
-) -> str | None:
-    """Why this hydra-core cannot be used on this Python, or ``None`` if it can."""
-    # The argument parser of hydra-core < 1.4 raises on Python 3.14.
-    if tuple(python_version[:2]) >= (3, 14) and _version_tuple(
-        hydra_version
-    ) < (1, 4):
-        return _OLD_HYDRA.format(version=hydra_version)
-    return None
+def _split_positional_items(
+    config_file: str | None, items: Sequence[str]
+) -> tuple[str | None, list[str]]:
+    if not items:
+        return config_file, []
+    first = items[0]
+    if config_file is None and "=" not in first:
+        return first, list(items[1:])
+    return config_file, list(items)
 
 
-def _task(cfg: Any) -> None:
-    from hydra.core.hydra_config import HydraConfig
+def _extract_output_dir(
+    cfg: dict[str, Any],
+    cli_output_dir: str | None,
+    *,
+    multirun: bool,
+    job_index: int,
+    timestamp: tuple[str, str],
+) -> Path:
+    cfg_output = _normalize_optional_str(cfg.pop("output_dir", None))
 
-    run(cfg, HydraConfig.get().runtime.output_dir)
+    hydra_dir: str | None = None
+    hydra_cfg = cfg.pop("hydra", None)
+    if isinstance(hydra_cfg, Mapping):
+        section_name = "sweep" if multirun else "run"
+        section = hydra_cfg.get(section_name)
+        if isinstance(section, Mapping):
+            hydra_dir = _normalize_optional_str(section.get("dir"))
+        if hydra_dir is None and multirun:
+            run_sec = hydra_cfg.get("run")
+            if isinstance(run_sec, Mapping):
+                hydra_dir = _normalize_optional_str(run_sec.get("dir"))
+
+    date_str, time_str = timestamp
+    if multirun:
+        base = (
+            Path(cli_output_dir)
+            if cli_output_dir is not None
+            else Path(cfg_output)
+            if cfg_output is not None
+            else Path(hydra_dir)
+            if hydra_dir is not None
+            else Path("multirun") / date_str / time_str
+        )
+        return base / str(job_index)
+
+    if cli_output_dir is not None:
+        return Path(cli_output_dir)
+    if cfg_output is not None:
+        return Path(cfg_output)
+    if hydra_dir is not None:
+        return Path(hydra_dir)
+    return Path("outputs") / date_str / time_str
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """Entry point of the ``pykmclib`` command."""
-    try:
-        import hydra
-    except ImportError:
-        sys.stderr.write(_MISSING_HYDRA)
-        return 1
-
-    problem = _hydra_problem(hydra.__version__, tuple(sys.version_info[:2]))
-    if problem is not None:
-        sys.stderr.write(problem)
-        return 1
+    parser = _build_parser()
+    args = parser.parse_intermixed_args(argv)
 
     # Console-script entry points omit the working directory from sys.path,
-    # whereas local model modules referenced in YAML live there.
+    # whereas local model modules referenced in configs live there.
     if "" not in sys.path:
         sys.path.insert(0, "")
 
-    hydra.main(version_base="1.3", config_path="conf", config_name="config")(
-        _task
-    )()
+    try:
+        config_file, raw_overrides = _split_positional_items(
+            args.config_file, args.items
+        )
+        override_sets = (
+            expand_sweep(raw_overrides) if args.multirun else [raw_overrides]
+        )
+
+        now = _dt.datetime.now()
+        timestamp = (now.strftime("%Y-%m-%d"), now.strftime("%H-%M-%S"))
+
+        if args.print_config:
+            rendered: list[str] = []
+            for overrides in override_sets:
+                cfg = load_config(
+                    config_file,
+                    config_dir=args.config_dir,
+                    overrides=overrides,
+                )
+                cfg.pop("hydra", None)
+                rendered.append(dump_yaml(cfg).rstrip())
+            sys.stdout.write("\n---\n".join(rendered) + "\n")
+            return 0
+
+        for job_index, overrides in enumerate(override_sets):
+            cfg = load_config(
+                config_file,
+                config_dir=args.config_dir,
+                overrides=overrides,
+            )
+            out_dir = _extract_output_dir(
+                cfg,
+                args.output_dir,
+                multirun=args.multirun,
+                job_index=job_index,
+                timestamp=timestamp,
+            )
+            run(cfg, out_dir, save_config=True)
+    except (Error, FileNotFoundError, ValueError, TypeError, KeyError) as exc:
+        sys.stderr.write(f"pykmclib: error: {exc}\n")
+        return 1
+
     return 0

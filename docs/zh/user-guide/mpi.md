@@ -62,9 +62,9 @@
    - `PYKMCLIB_MPI=1`（`true`/`on`/`yes`）：导入时强制激活（若缺少 `mpi4py` 直接抛 `Error`）。
    - `PYKMCLIB_MPI=0`（`false`/`off`/`no`）：即使运行在 `mpiexec` / `mpirun` / `srun` 下也强制保持串行（外层多副本参数扫描专用退避开关）。
    - `PYKMCLIB_MPI=auto`（未设置时默认）：自动探测 `OMPI_COMM_WORLD_SIZE`、`PMI_SIZE`、`PMIX_SIZE`、`MV2_COMM_WORLD_SIZE`、`MPI_LOCALNRANKS` 以及 Slurm `srun`（同时校验 `SLURM_PROCID`/`SLURM_STEP_ID` 且 `SLURM_NTASKS > 1`，避免单进程 `sbatch` 外壳误报）。若检测到多进程启动器但未装 `mpi4py`，发出 `RuntimeWarning` 并回退串行。
-3. **Hydra CLI**：
+3. **命令行工具（CLI）**：
    - 通过 `mpi=auto`（默认）、`mpi=true`、`mpi=false` 控制单次命令行运行；
-   - 在 `mpiexec`/`mpirun` 下运行 CLI 时建议显式指定 `hydra.run.dir=./run_out` 使各 rank 共享目录，仅主进程（rank 0）写出轨迹与 `analysis_*.txt`。
+   - 在 `mpiexec`/`mpirun` 下运行 CLI 时建议显式指定 `-o ./run_out`（或 `output_dir=./run_out`）使各 rank 共享目录，仅主进程（rank 0）写出轨迹、`.pykmclib/config.yaml` 与 `analysis_*.txt`。
 
 ## 典型用法
 

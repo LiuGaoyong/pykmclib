@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -273,70 +274,66 @@ def test_serial_default_and_mock_bridge_lifecycle(monkeypatch):
     reason="Serial bridge CLI test",
 )
 def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
-    from omegaconf import OmegaConf
-
     from pykmclib.cli import run as cli_run
 
-    cfg = OmegaConf.create(
-        {
-            "model": {
-                "configuration": {
-                    "_target_": "pykmclib.KMCConfiguration",
-                    "lattice": {
-                        "_target_": "pykmclib.KMCLattice",
-                        "unit_cell": {
-                            "_target_": "pykmclib.KMCUnitCell",
-                            "cell_vectors": [
-                                [1.0, 0.0, 0.0],
-                                [0.0, 1.0, 0.0],
-                                [0.0, 0.0, 1.0],
-                            ],
-                            "basis_points": [[0.0, 0.0, 0.0]],
-                        },
-                        "repetitions": [6, 1, 1],
-                        "periodic": [True, False, False],
+    cfg: dict[str, Any] = {
+        "model": {
+            "configuration": {
+                "_target_": "pykmclib.KMCConfiguration",
+                "lattice": {
+                    "_target_": "pykmclib.KMCLattice",
+                    "unit_cell": {
+                        "_target_": "pykmclib.KMCUnitCell",
+                        "cell_vectors": [
+                            [1.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                        ],
+                        "basis_points": [[0.0, 0.0, 0.0]],
                     },
-                    "types": ["A", "V", "A", "V", "A", "V"],
-                    "possible_types": ["A", "V"],
+                    "repetitions": [6, 1, 1],
+                    "periodic": [True, False, False],
                 },
-                "interactions": {
-                    "_target_": "pykmclib.KMCInteractions",
-                    "processes": [
-                        {
-                            "_target_": "pykmclib.KMCProcess.site_reaction",
-                            "before": "A",
-                            "after": "V",
-                            "rate_constant": 1.0,
-                        },
-                        {
-                            "_target_": "pykmclib.KMCProcess.site_reaction",
-                            "before": "V",
-                            "after": "A",
-                            "rate_constant": 1.0,
-                        },
-                    ],
-                    "implicit_wildcards": True,
-                },
+                "types": ["A", "V", "A", "V", "A", "V"],
+                "possible_types": ["A", "V"],
             },
-            "control": {
-                "_target_": "pykmclib.KMCControlParameters",
-                "number_of_steps": 10,
-                "dump_interval": 10,
-                "analysis_interval": 1,
-                "seed": 3,
+            "interactions": {
+                "_target_": "pykmclib.KMCInteractions",
+                "processes": [
+                    {
+                        "_target_": "pykmclib.KMCProcess.site_reaction",
+                        "before": "A",
+                        "after": "V",
+                        "rate_constant": 1.0,
+                    },
+                    {
+                        "_target_": "pykmclib.KMCProcess.site_reaction",
+                        "before": "V",
+                        "after": "A",
+                        "rate_constant": 1.0,
+                    },
+                ],
+                "implicit_wildcards": True,
             },
-            "trajectory": {"filename": None, "type": "lattice"},
-            "analysis": [
-                {
-                    "_target_": "pykmclib.TimeAveragedComposition",
-                    "time_interval": 1.0,
-                }
-            ],
-            "breakers": [],
-            "quiet": True,
-            "mpi": False,
-        }
-    )
+        },
+        "control": {
+            "_target_": "pykmclib.KMCControlParameters",
+            "number_of_steps": 10,
+            "dump_interval": 10,
+            "analysis_interval": 1,
+            "seed": 3,
+        },
+        "trajectory": {"filename": None, "type": "lattice"},
+        "analysis": [
+            {
+                "_target_": "pykmclib.TimeAveragedComposition",
+                "time_interval": 1.0,
+            }
+        ],
+        "breakers": [],
+        "quiet": True,
+        "mpi": False,
+    }
 
     # Even inside an active bridge, mpi=False forces serial execution.
     with use_mpi(_MockComm(rank=1, size=2)):
@@ -349,7 +346,7 @@ def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
         assert MPICommons.myRank() == 1
 
     # With mpi="auto" on non-master rank=1, CLI skips writing analysis file.
-    cfg.mpi = "auto"
+    cfg["mpi"] = "auto"
     with use_mpi(_MockComm(rank=1, size=2)):
         cli_run(cfg, tmp_path / "non_master")
         assert not (
@@ -364,7 +361,7 @@ def test_cli_mpi_false_and_non_master_skips_analysis_write(tmp_path: Path):
     not _is_multiprocess_mpi(),
     reason="Requires running under mpiexec / mpirun with >= 2 ranks",
 )
-def test_multiprocess_auto_activation_and_bit_for_bit_equivalence(tmp_path):
+def test_multiprocess_auto_activation_and_bit_for_bit_equivalence():
     MPI = pytest.importorskip("mpi4py.MPI")
 
     world = MPI.COMM_WORLD
@@ -377,26 +374,40 @@ def test_multiprocess_auto_activation_and_bit_for_bit_equivalence(tmp_path):
     assert MPICommons.isMaster() == (world.Get_rank() == 0)
 
     # 1. Fixed-rate 1D diffusion + OnTheFlyMSD bit-for-bit identical to serial.
+    # Only rank 0 creates the temporary directory so concurrent pytest ranks
+    # never contend on pytest's shared tmp_path directory factory.
     cfg_par, inter_par = _make_diffusion_1d(length=20)
     model_par = KMCLatticeModel(cfg_par, inter_par)
     msd_par = OnTheFlyMSD(
         history_steps=20, n_bins=20, t_max=10.0, track_type="A"
     )
-    shared_dir = Path(world.bcast(str(tmp_path), root=0))
-    traj_file = shared_dir / "diff_mpi.xyz"
-    model_par.run(
-        steps=500,
-        dump_interval=250,
-        analysis_interval=1,
-        seed=1234,
-        trajectory_filename=traj_file,
-        trajectory_type="xyz",
-        analysis=[msd_par],
-        quiet=True,
+    temp_dir = (
+        tempfile.TemporaryDirectory(prefix="pykmclib-mpi-")
+        if world.Get_rank() == 0
+        else None
     )
-    MPICommons.barrier()
-    assert traj_file.is_file()
-    assert traj_file.read_text(encoding="utf-8").strip()
+    try:
+        shared_dir = Path(
+            world.bcast(temp_dir.name if temp_dir is not None else "", root=0)
+        )
+        traj_file = shared_dir / "diff_mpi.xyz"
+        model_par.run(
+            steps=500,
+            dump_interval=250,
+            analysis_interval=1,
+            seed=1234,
+            trajectory_filename=traj_file,
+            trajectory_type="xyz",
+            analysis=[msd_par],
+            quiet=True,
+        )
+        MPICommons.barrier()
+        assert traj_file.is_file()
+        assert traj_file.read_text(encoding="utf-8").strip()
+        MPICommons.barrier()
+    finally:
+        if temp_dir is not None:
+            temp_dir.cleanup()
 
     # 2. Uncached & cached custom Python rate calculators (cached triggers empty
     #    global_tasks once all local environments are cached).

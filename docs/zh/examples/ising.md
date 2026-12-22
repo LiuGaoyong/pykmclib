@@ -37,7 +37,7 @@ python examples/ising/ising.py --plot
 # 内置 C++ 计算器
 python examples/ising/ising.py --calculator cpp
 
-# Hydra CLI 温度扫描
+# CLI 温度扫描
 cd examples/ising
 pykmclib -m --config-dir conf model=ising model.rate_calculator.kbt_over_j=0.9,1.0,1.1,1.3
 ```

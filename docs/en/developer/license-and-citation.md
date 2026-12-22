@@ -5,7 +5,7 @@
 `pykmclib` is distributed strictly under the **GNU General Public License version 3 only (`GPL-3.0-only`)**.
 
 - **Upstream alignment**: Upstream [KMCLib](https://github.com/leetmaa/KMCLib) (Copyright © 2012–2016 Mikael Leetmaa) licenses every source file under GNU General Public License version 3 without an "or any later version" clause (`GPL-3.0-only`). As a derivative work linking against KMCLib's C++ core, `pykmclib` remains strictly `GPL-3.0-only` under GPLv3 §§5(c) and 14.
-- **Modification notice (GPLv3 §5(a))**: `pykmclib` includes packaging, pybind11 bindings, C++ fast-path bindings, typed Python subclasses, plugins, Hydra CLI, examples, and bilingual documentation by LiuGaoyong (Copyright © 2026 LiuGaoyong).
+- **Modification notice (GPLv3 §5(a))**: `pykmclib` includes packaging, pybind11 bindings, C++ fast-path bindings, typed Python subclasses, plugins, CLI, examples, and bilingual documentation by LiuGaoyong (Copyright © 2026 LiuGaoyong).
 - **License files**: Both `LICENSE` (GPLv3 full text) and `third_party/KMCLib/LICENSE.txt` are included in every sdist and wheel.
 - **Corresponding source (GPLv3 §6(d))**: Complete corresponding source code for every published wheel is distributed via the matching PyPI source distribution (`.tar.gz`) and tagged GitHub Releases at <https://github.com/LiuGaoyong/pykmclib/releases>.
 
@@ -17,7 +17,7 @@
 | Solar Designer MD5 | `third_party/KMCLib/c++/externals/zip/md5.tar.gz` | Public Domain (permissive fallback) | Included in sdist; compiled into `_backend` in wheel |
 | pybind11 | Build-time C++ binding headers | `BSD-3-Clause` | Build dependency only |
 | CppUnit 1.12.1 | `third_party/KMCLib/c++/externals/zip/cppunit-1.12.1.tar.gz` | `LGPL-2.1` | Git snapshot only; excluded from sdist and wheels |
-| NumPy / Hydra | Runtime Python dependencies (`numpy`, `hydra-core`) | `BSD-3-Clause` / `MIT` | Installed separately as dependencies |
+| NumPy / PyYAML / tomli | Runtime Python dependencies (`numpy`, `pyyaml`, and `tomli` on Python 3.10) | `BSD-3-Clause` / `MIT` | Installed separately as dependencies |
 
 ## Citation
 

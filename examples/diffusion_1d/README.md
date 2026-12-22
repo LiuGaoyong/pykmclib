@@ -63,7 +63,7 @@ Two details matter for accurate fitting:
 
 ## Command line
 
-This model ships with `pykmclib` as a built-in Hydra configuration
+This model ships with `pykmclib` as a built-in CLI configuration
 (`t_max=50.0`, `analysis_interval=1`):
 
 ```bash

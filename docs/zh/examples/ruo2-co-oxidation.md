@@ -41,7 +41,7 @@ python examples/ruo2_co_oxidation/ruo2_co_oxidation.py --plot
 # 单点长时模拟
 python examples/ruo2_co_oxidation/ruo2_co_oxidation.py --p-co 7 --steps 1000000
 
-# Hydra CLI 分压扫描
+# CLI 分压扫描
 cd examples/ruo2_co_oxidation
 pykmclib -m --config-dir conf model=ruo2_co_oxidation model.interactions.p_co=2,7,15
 ```

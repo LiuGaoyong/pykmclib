@@ -42,7 +42,7 @@ flowchart LR
 | `pykmclib.analysis` | 在线与事后统计分析（`KMCAnalysisPlugin`、`OnTheFlyMSD`、`Composition`、`TimeAveragedComposition`、`ProcessStatistics`、`EventCounter`、`TimeStepDistribution`） | 继承 `_core` 分析插件并新增停留时间加权分析工具 |
 | `pykmclib.plugins` | 动态速率回调与循环控制（`KMCRateCalculatorPlugin`、`configure_rate_calculator`、`KMCBreakerPlugin`、`TimeLimitBreaker`） | 继承 `_core` 插件接口 |
 | `pykmclib.io` | 脚本加载器（`KMCConfigurationFromScript`、`KMCInteractionsFromScript`、`KMCLatticeModelFromScript`） | 兼容 `str` 与 `pathlib.Path` |
-| `pykmclib.cli` | Hydra 命令行接口（`pykmclib` 命令、`python -m pykmclib.cli`、内置 `conf/` YAML） | 基于顶层公共 API 驱动 |
+| `pykmclib.cli` | 多格式命令行接口（`pykmclib` 命令、`python -m pykmclib.cli`、YAML/TOML/JSON 配置引擎、内置 `conf/`） | 基于顶层公共 API 驱动 |
 
 ## Liskov 替换兼容性保证
 

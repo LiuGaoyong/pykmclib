@@ -1,10 +1,10 @@
 # 科学案例总览
 
-`pykmclib` 在 `examples/` 目录下内置七个完整可运行的晶格 kMC 科学案例。每个案例都经过解析理论或原始权威文献的定量验证，并同时支持独立 Python 脚本运行与 `pykmclib` Hydra 命令行参数扫描。
+`pykmclib` 在 `examples/` 目录下内置七个完整可运行的晶格 kMC 科学案例。每个案例都经过解析理论或原始权威文献的定量验证，并同时支持独立 Python 脚本运行与 `pykmclib` 命令行参数扫描。
 
 | 案例 | 物理体系 | 校验依据 | 演示核心能力 |
 | :--- | :--- | :--- | :--- |
-| [一维示踪扩散](diffusion-1d.md) | 周期性一维链上的单粒子随机游走 | 精确 Palm 分布 MSD：$2ka^2t + a^2$ | 核心对象、`OnTheFlyMSD`、XYZ 轨迹、内置 Hydra 模型 |
+| [一维示踪扩散](diffusion-1d.md) | 周期性一维链上的单粒子随机游走 | 精确 Palm 分布 MSD：$2ka^2t + a^2$ | 核心对象、`OnTheFlyMSD`、XYZ 轨迹、内置 CLI 模型 |
 | [三维空位扩散](diffusion-3d.md) | 萤石型氧化物平板中的氧空位扩散 | 受限（$x$）、关联示踪扩散（$y$，Kehr et al. 1981）、精确 ASEP 漂移（$z$） | 双基点原胞、`"W"` 反射壁填充、分方向 `OnTheFlyMSD` |
 | [二维 Ising 自旋模型](ising.md) | $T_c$ 以下铁磁畴粗化 | 精确 Onsager (1944) 与 Yang (1952) 平衡解析值 | Python 自定义速率计算器、速率缓存、内置 C++ 计算器、停留时间加权 |
 | [Langmuir 吸脱附](langmuir.md) | 无侧向相互作用表面吸脱附 | 精确 Langmuir 等温线 $\theta = K/(1+K)$ | `TimeAveragedComposition`、分块标准误、纯 YAML CLI 模型 |
@@ -21,4 +21,4 @@ pip install "pykmclib[examples]"   # 仓库源码环境：uv sync --extra exampl
 python examples/langmuir/langmuir.py --plot
 ```
 
-所有脚本均支持 `--seed`、`--output-dir`、`--plot` 和 `--help`，且均暴露 `build_configuration` 与 `build_interactions` 供配套 Hydra YAML 复用。
+所有脚本均支持 `--seed`、`--output-dir`、`--plot` 和 `--help`，且均暴露 `build_configuration` 与 `build_interactions` 供配套 CLI YAML 配置复用。

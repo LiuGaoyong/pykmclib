@@ -62,9 +62,9 @@ Install `pykmclib[mpi]` together with an MPI runtime matching your platform:
    - `PYKMCLIB_MPI=1` (`true`/`on`/`yes`): force MPI activation at import time (raises `Error` if `mpi4py` is missing).
    - `PYKMCLIB_MPI=0` (`false`/`off`/`no`): force serial mode even under `mpiexec` / `mpirun` / `srun` (ideal for outer-loop parameter sweeps).
    - `PYKMCLIB_MPI=auto` (or unset, default): auto-activate when a multi-rank launcher (`size > 1`) is detected via `OMPI_COMM_WORLD_SIZE`, `PMI_SIZE`, `PMIX_SIZE`, `MV2_COMM_WORLD_SIZE`, `MPI_LOCALNRANKS`, or Slurm `srun` (`SLURM_PROCID`/`SLURM_STEP_ID` + `SLURM_NTASKS > 1`). If `mpi4py` is not installed, `pykmclib` warns and continues serially.
-3. **Hydra CLI**:
+3. **Command Line Interface (CLI)**:
    - Control per run with `mpi=auto` (default), `mpi=true`, or `mpi=false`.
-   - When running under `mpiexec` / `mpirun`, pass an explicit output directory (`hydra.run.dir=./run_out`) so all ranks share one directory; only rank 0 writes trajectories and `analysis_*.txt` files.
+   - When running under `mpiexec` / `mpirun`, pass an explicit output directory (`-o ./run_out` or `output_dir=./run_out`) so all ranks share one directory; only rank 0 writes trajectories, `.pykmclib/config.yaml`, and `analysis_*.txt` files.
 
 ## Usage Patterns
 

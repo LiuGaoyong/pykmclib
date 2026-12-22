@@ -41,7 +41,7 @@ python examples/co_induced_clustering/co_induced_clustering.py --plot
 # 较高势垒（0.30 eV）
 python examples/co_induced_clustering/co_induced_clustering.py --ejection-barrier 0.30 --plot
 
-# Hydra CLI 势垒扫描
+# CLI 势垒扫描
 cd examples/co_induced_clustering
 pykmclib -m --config-dir conf model=co_induced_clustering model.rate_calculator.ejection_barrier=0.20,0.30,0.35
 ```

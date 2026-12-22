@@ -273,7 +273,7 @@ def use_mpi(comm: Any | None = None) -> Iterator[MPIInfo]:
 
 @contextlib.contextmanager
 def _scoped_mpi_mode(mode: str | bool | None) -> Iterator[MPIInfo]:
-    """Internal helper used by the Hydra CLI for ``mpi=auto|true|false``."""
+    """Internal helper used by the CLI for ``mpi=auto|true|false``."""
     global _active_comm, _active_handles
 
     if mode is None or (

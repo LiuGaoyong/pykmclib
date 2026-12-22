@@ -13,7 +13,7 @@ The computationally heavy engine is the original KMCLib C++ core (kept untouched
   - `pykmclib.analysis` — `OnTheFlyMSD`, `TimeAveragedComposition`, `EventCounter`, `Composition`, `ProcessStatistics`, `TimeStepDistribution`.
   - `pykmclib.plugins` — `KMCRateCalculatorPlugin` (zero-boxing NumPy callbacks + `.configured(...)`), `KMCBreakerPlugin`, `TimeLimitBreaker`.
   - `pykmclib.io` — KMCLib-style script loaders accepting `pathlib.Path`.
-  - `pykmclib.cli` — Hydra-powered `pykmclib` CLI for YAML runs and parameter sweeps.
+  - `pykmclib.cli` — Multi-format `pykmclib` CLI for YAML, TOML, and JSON runs and parameter sweeps.
 - **Measured C++ & Python speedups** (bit-for-bit identical to upstream `_core`):
   - **1.22×–1.35×** faster bare and `OnTheFlyMSD` loops via C++ chunked stepping (`runSteps` / `runStepsWithMSD`).
   - **10.5×** faster `config.types()` and **24.1×** faster `config.type_indices()` NumPy queries.

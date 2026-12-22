@@ -37,7 +37,7 @@ python examples/ising/ising.py --plot
 # Built-in C++ calculator
 python examples/ising/ising.py --calculator cpp
 
-# Hydra CLI temperature sweep
+# CLI temperature sweep
 cd examples/ising
 pykmclib -m --config-dir conf model=ising model.rate_calculator.kbt_over_j=0.9,1.0,1.1,1.3
 ```

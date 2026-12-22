@@ -32,7 +32,7 @@ $$\text{MSD}(t) = 2 k a^2 t + a^2, \qquad D = k a^2 = 40.56\text{ \AA}^2/\text{t
 # 独立脚本运行（约 5 秒）
 python examples/diffusion_1d/diffusion_1d.py --plot
 
-# 使用内置 Hydra 配置运行
+# 使用内置 CLI 配置运行
 pykmclib model=diffusion1d control.number_of_steps=200000 control.seed=2014
 ```
 

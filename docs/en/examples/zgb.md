@@ -33,7 +33,7 @@ Literature infinite-lattice transitions occur at $y_1 = 0.3874$ (continuous, Voi
 # Standalone script (~30 s)
 python examples/zgb/zgb.py --plot
 
-# Hydra CLI sweep
+# CLI sweep
 cd examples/zgb
 pykmclib -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
 ```

@@ -31,7 +31,7 @@ $20 \times 20$ 格点，每个 $K$ 运行 $10^5$ 步，采用精确停留时间�
 # 独立脚本运行（约 5 秒）
 python examples/langmuir/langmuir.py --plot
 
-# 纯 YAML 配置 Hydra 批量扫描（任意目录均可执行）
+# 纯 YAML 配置 CLI 批量扫描（任意目录均可执行）
 pykmclib -m --config-dir examples/langmuir/conf model=langmuir adsorption_rate=0.1,1.0,10.0
 ```
 

@@ -13,7 +13,7 @@
   - `pykmclib.analysis` — `OnTheFlyMSD`、`TimeAveragedComposition`、`EventCounter`、`Composition`、`ProcessStatistics`、`TimeStepDistribution`。
   - `pykmclib.plugins` — `KMCRateCalculatorPlugin`（零拆装箱 NumPy 回调与 `.configured(...)`）、`KMCBreakerPlugin`、`TimeLimitBreaker`。
   - `pykmclib.io` — 支持 `pathlib.Path` 的 KMCLib 风格脚本加载器。
-  - `pykmclib.cli` — 基于 Hydra 的 `pykmclib` 命令行工具，支持 YAML 建模与批量参数扫描。
+  - `pykmclib.cli` — 多格式 `pykmclib` 命令行工具，支持 YAML / TOML / JSON 建模与批量参数扫描。
 - **实测 C++ 与 Python 加速**（与上游 `_core` 逐 bit 等价）：
   - C++ 分块步进（`runSteps` / `runStepsWithMSD`）使裸循环与 `OnTheFlyMSD` 提速 **1.22×–1.35×**。
   - `config.types()` 提速 **10.5×**，全新 `config.type_indices()` NumPy 整数网格查询提速 **24.1×**。

@@ -64,7 +64,7 @@ plugins:
             Getting Started: 快速开始
             Installation: 安装指南
             Quick Start: 快速上手
-            Command Line (Hydra CLI): 命令行接口（Hydra CLI）
+            Command Line (CLI): 命令行接口（CLI）
             User Guide: 用户指南
             Architecture & Layering: 架构与分层设计
             Lattice & Configuration: 晶格与构型
@@ -89,7 +89,7 @@ plugins:
             Analysis Plugins: 分析插件（analysis）
             Dynamics & Breakers: 速率与终止插件（plugins）
             Script I/O: 脚本读写（io）
-            Hydra CLI: 命令行模块（cli）
+            Command Line (CLI): 命令行模块（cli）
             Developer & Release: 开发者与发布
             Upstream KMCLib & Syncing: 上游 KMCLib 与同步
             SWIG to pybind11 Porting: pybind11 移植笔记
@@ -153,7 +153,7 @@ nav:
   - Getting Started:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quickstart.md
-      - Command Line (Hydra CLI): getting-started/cli.md
+      - Command Line (CLI): getting-started/cli.md
   - User Guide:
       - Architecture & Layering: user-guide/architecture.md
       - Lattice & Configuration: user-guide/lattice-and-config.md
@@ -178,7 +178,7 @@ nav:
       - Analysis Plugins: api/analysis.md
       - Dynamics & Breakers: api/plugins.md
       - Script I/O: api/io.md
-      - Hydra CLI: api/cli.md
+      - Command Line (CLI): api/cli.md
   - Developer & Release:
       - Upstream KMCLib & Syncing: developer/upstream-notes.md
       - SWIG to pybind11 Porting: developer/porting-notes.md

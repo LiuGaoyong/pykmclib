@@ -39,7 +39,7 @@ Along $y$, tagged-vacancy self-diffusion is reduced by backward-hop correlations
 # Standalone script (~30 s)
 python examples/diffusion_3d/diffusion_3d.py --plot
 
-# Hydra CLI parameter sweep
+# CLI parameter sweep
 cd examples/diffusion_3d
 pykmclib -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
 ```

@@ -33,7 +33,7 @@ $40 \times 40$ 晶格，每个 $y$ 弛豫 $10^5$ 步后采样 $10^5$ 步（自�
 # 独立脚本运行（约 30 秒）
 python examples/zgb/zgb.py --plot
 
-# Hydra CLI 参数扫描
+# CLI 参数扫描
 cd examples/zgb
 pykmclib -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
 ```

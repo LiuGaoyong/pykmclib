@@ -39,7 +39,7 @@ $12^3$ 活性晶胞（含 $x = 0$ 反射壁共 $13 \times 12 \times 12$），500
 # 独立脚本运行（约 30 秒）
 python examples/diffusion_3d/diffusion_3d.py --plot
 
-# Hydra CLI 参数扫描
+# CLI 参数扫描
 cd examples/diffusion_3d
 pykmclib -m --config-dir conf model=diffusion_3d model.interactions.rate_constant_down=1.0,1.1,1.3
 ```

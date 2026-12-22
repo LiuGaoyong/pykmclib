@@ -42,7 +42,7 @@ flowchart LR
 | `pykmclib.analysis` | On-the-fly & post-run observables (`KMCAnalysisPlugin`, `OnTheFlyMSD`, `Composition`, `TimeAveragedComposition`, `ProcessStatistics`, `EventCounter`, `TimeStepDistribution`) | Subclasses `_core` analysis plugins + new residence-time-weighted plugins |
 | `pykmclib.plugins` | Custom dynamics and loop control (`KMCRateCalculatorPlugin`, `configure_rate_calculator`, `KMCBreakerPlugin`, `TimeLimitBreaker`) | Subclasses `_core` plugin interfaces |
 | `pykmclib.io` | Script loaders (`KMCConfigurationFromScript`, `KMCInteractionsFromScript`, `KMCLatticeModelFromScript`) | Accepts `str` and `pathlib.Path` |
-| `pykmclib.cli` | Hydra CLI (`pykmclib` console script, `python -m pykmclib.cli`, packaged `conf/` YAML files) | Uses public `pykmclib` API |
+| `pykmclib.cli` | Multi-format CLI (`pykmclib` console script, `python -m pykmclib.cli`, YAML/TOML/JSON loader, packaged `conf/` defaults) | Uses public `pykmclib` API |
 
 ## Liskov Compatibility Guarantee
 

@@ -1,10 +1,10 @@
 # Scientific Examples Overview
 
-`pykmclib` includes seven runnable lattice kMC models under `examples/`, each validated quantitatively against exact analytical results or primary peer-reviewed literature and runnable both as a standalone Python script and via the `pykmclib` Hydra CLI.
+`pykmclib` includes seven runnable lattice kMC models under `examples/`, each validated quantitatively against exact analytical results or primary peer-reviewed literature and runnable both as a standalone Python script and via the `pykmclib` CLI.
 
 | Example | Physical System | Verified Against | Key `pykmclib` Features |
 | :--- | :--- | :--- | :--- |
-| [1D Diffusion](diffusion-1d.md) | Single tracer random walk on a periodic chain | Exact Palm-distribution MSD: $2ka^2t + a^2$ | Core objects, `OnTheFlyMSD`, XYZ trajectories, packaged Hydra model |
+| [1D Diffusion](diffusion-1d.md) | Single tracer random walk on a periodic chain | Exact Palm-distribution MSD: $2ka^2t + a^2$ | Core objects, `OnTheFlyMSD`, XYZ trajectories, packaged CLI model |
 | [3D Vacancy Diffusion](diffusion-3d.md) | Oxygen vacancies in a fluorite-type oxide slab | Confined ($x$), correlated tracer diffusion ($y$, Kehr et al. 1981), exact ASEP drift ($z$) | Multi-basis cell, reflecting wall `"W"` padding, directional `OnTheFlyMSD` |
 | [2D Ising Spin Model](ising.md) | Ferromagnetic spins coarsening below $T_c$ | Exact Onsager (1944) & Yang (1952) equilibrium values | Python `KMCRateCalculatorPlugin`, rate caching, built-in C++ calculator, residence-time weighting |
 | [Langmuir Adsorption](langmuir.md) | Non-interacting surface adsorption & desorption | Exact Langmuir isotherm $\theta = K/(1+K)$ | `TimeAveragedComposition`, block standard errors, pure-YAML CLI model |
@@ -21,4 +21,4 @@ pip install "pykmclib[examples]"   # or in a checkout: uv sync --extra examples
 python examples/langmuir/langmuir.py --plot
 ```
 
-Every script supports `--seed`, `--output-dir`, `--plot`, and `--help`, and exposes reusable `build_configuration` and `build_interactions` functions consumed directly by its companion Hydra YAML config.
+Every script supports `--seed`, `--output-dir`, `--plot`, and `--help`, and exposes reusable `build_configuration` and `build_interactions` functions consumed directly by its companion CLI YAML config.

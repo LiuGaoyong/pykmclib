@@ -95,7 +95,7 @@ src/pykmclib/              Python package (the only thing shipped in wheels)
   analysis/                On-the-fly & post-run analysis plugins
   plugins/                 Custom rate calculators and loop breakers
   io/                      KMCLib-style Python script loaders
-  cli/                     Hydra CLI (app.py, __main__.py, conf/)
+  cli/                     Multi-format CLI (config.py, app.py, __main__.py, conf/)
 examples/                  Seven runnable scientific kMC examples with READMEs and configs
 benchmarks/                Performance benchmarks and _core bit-for-bit equivalence checks
 tests/                     pytest suite

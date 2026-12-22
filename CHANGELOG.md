@@ -23,7 +23,7 @@ All notable releases of `pykmclib` are linked to their corresponding
     auto-activates under `mpiexec` / `mpirun` / `srun` (Open MPI, MPICH/Hydra,
     Intel MPI, Windows MS-MPI, PMIx, MVAPICH2, and Slurm `srun` while avoiding
     single-task `sbatch` false positives), and honors `PYKMCLIB_MPI=0|1|auto`
-    plus Hydra CLI `mpi=auto|true|false`.
+    plus CLI `mpi=auto|true|false`.
   - Added `[project.optional-dependencies].mpi = ["mpi4py>=3.0"]`, refreshed
     `uv.lock`, and added 3-OS (`linux-bridge-mpich`, `linux-native-openmpi`,
     `macos-bridge-mpich`, `windows-bridge-impi`) multi-process MPI CI jobs in
@@ -31,6 +31,23 @@ All notable releases of `pykmclib` are linked to their corresponding
   - Added `benchmarks/bench_mpi.py` (1-core vs 2-core vs 4-core MPI scaling and
     bit-for-bit consistency verification), `tests/test_mpi.py`, and bilingual
     MPI documentation (`docs/{en,zh}/user-guide/mpi.md`).
+- **Built-in multi-format CLI replacing `hydra-core` (YAML, TOML, JSON)**:
+  - Removed `hydra-core`, `omegaconf`, and `antlr4-python3-runtime` runtime
+    dependencies (eliminating the Python 3.14 `hydra-core>=1.4.0rc3`
+    pre-release constraint and unblocking Python 3.14/3.15 on conda-forge);
+    runtime dependencies are now `numpy>=1.21`, `pyyaml>=6.0`, and
+    `tomli>=2.0; python_version < '3.11'` (using stdlib `tomllib` on
+    Python >= 3.11 and stdlib `json`).
+  - Added `pykmclib.cli.config` (and public `pykmclib.cli.load_config`) with
+    YAML 1.2 Core Schema scalar loading (preventing chemical species like `NO`
+    from becoming booleans and scientific notation like `1e5`/`1e-5` from
+    staying strings), TOML/JSON parsing, deep merging, `${key}`/`${a.b}`
+    interpolation, `???` required-field checks, `_target_`/`_class_`
+    instantiation, and `-m`/`--multirun` Cartesian sweeps.
+  - Added direct config file invocation (`pykmclib -c sim.{yaml,toml,json}` or
+    positional `pykmclib sim.toml`), `-o`/`--output-dir` (keeping
+    `hydra.run.dir` / `hydra.sweep.dir` as backward-compatible aliases),
+    `--print-config`, and `.pykmclib/config.yaml` run snapshots.
 
 ### Fixes
 
@@ -48,9 +65,14 @@ All notable releases of `pykmclib` are linked to their corresponding
   - Rejected `rng_type="DEVICE"` when running across multiple MPI ranks
     (`size > 1`) because hardware RNG streams cannot be synchronized across
     ranks.
-  - Restricted Hydra CLI `analysis_*.txt` writes and trajectory directory
-    creation to `MPICommons.isMaster()` with barrier synchronization to prevent
-    multi-rank file corruption.
+  - Restricted CLI `analysis_*.txt` writes, `.pykmclib/config.yaml` snapshots,
+    and trajectory directory creation to `MPICommons.isMaster()` with barrier
+    synchronization to prevent multi-rank file corruption.
+  - Hardened multi-process MPI CI runs (`tests/test_mpi.py` and
+    `.github/workflows/ci.yml`) by creating shared temporary directories only on
+    rank 0, invoking `.venv/bin/mpiexec` directly, and running unbuffered
+    `pytest -p no:cacheprovider` to eliminate `.pytest_cache` / `tmp_path`
+    races across ranks.
 - **Core, analysis & C++ binding validation fixes**:
   - Decoded NumPy byte-string arrays (`dtype="S*"`, e.g. from HDF5/`.npz`) via
     UTF-8 in `KMCConfiguration.__init__` instead of producing `"b'...'"`.

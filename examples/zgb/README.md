@@ -81,7 +81,7 @@ pykmclib -m --config-dir conf model=zgb model.interactions.y=0.35,0.45,0.50,0.55
 ```
 
 [`conf/model/zgb.yaml`](conf/model/zgb.yaml) writes `analysis_0_Composition.txt`
-and `analysis_1_EventCounter.txt` into the Hydra run directory.
+and `analysis_1_EventCounter.txt` into the CLI run directory.
 
 ## References
 

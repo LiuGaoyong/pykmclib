@@ -31,7 +31,7 @@ $20 \times 20$ sites, $10^5$ steps per value of $K$, using exact residence-time-
 # Standalone script (~5 s)
 python examples/langmuir/langmuir.py --plot
 
-# Pure-YAML Hydra CLI sweep (runs from any directory)
+# Pure-YAML CLI sweep (runs from any directory)
 pykmclib -m --config-dir examples/langmuir/conf model=langmuir adsorption_rate=0.1,1.0,10.0
 ```
 

@@ -32,7 +32,7 @@ Default seed `2014`, $10^6$ steps (`analysis_interval=1`):
 # Standalone script (~5 s)
 python examples/diffusion_1d/diffusion_1d.py --plot
 
-# Packaged Hydra CLI model
+# Packaged CLI model
 pykmclib model=diffusion1d control.number_of_steps=200000 control.seed=2014
 ```
 

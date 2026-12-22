@@ -42,8 +42,8 @@ with prebuilt wheels on PyPI and conda-forge.
     and `.configured(...)`), `configure_rate_calculator()`, `KMCBreakerPlugin`,
     and `TimeLimitBreaker`.
   - `pykmclib.io` — KMCLib-style script loaders supporting `pathlib.Path`.
-  - `pykmclib.cli` — Hydra-powered `pykmclib` command (`python -m pykmclib.cli`)
-    for YAML runs, overrides, and sweeps (`-m`).
+  - `pykmclib.cli` — multi-format `pykmclib` CLI (`python -m pykmclib.cli`)
+    supporting YAML, TOML, and JSON configs, parameter overrides, and sweeps (`-m`).
 - **Measured C++ & Python speedups** (bit-for-bit identical to `_core`,
   reproducible via `uv run python benchmarks/bench_kmc.py`):
   - **1.22×–1.35×** faster bare and `OnTheFlyMSD` runs via C++ chunked stepping
@@ -208,21 +208,24 @@ python examples/zgb/zgb.py --plot     # also writes a figure; needs matplotlib (
 
 ## Command line
 
-The `pykmclib` command runs simulations from [Hydra](https://hydra.cc)
-configurations (`hydra-core` is installed with `pykmclib`):
+The `pykmclib` command runs simulations from **YAML** (`PyYAML`), **TOML**, or
+**JSON** configuration files with zero Hydra overhead:
 
 ```bash
 pykmclib model=diffusion1d                         # packaged 1D diffusion example
 pykmclib model=diffusion1d control.seed=7 control.number_of_steps=100000
+pykmclib -c simulation.toml -o ./run_out           # direct TOML / JSON / YAML file
 pykmclib -m model=diffusion1d control.seed=1,2,3   # parameter sweep
+pykmclib --print-config model=diffusion1d          # inspect resolved config
 pykmclib model=diffusion1d quiet=true              # silence KMCLib stdout banners
 ```
 
 Each run writes its trajectory, one `analysis_<n>_<Plugin>.txt` (UTF-8) per
-analysis plugin, logs, and the resolved configuration (`.hydra/`) into
-`outputs/<date>/<time>` (or `multirun/...` with `-m`). See the
-[CLI Guide](docs/en/getting-started/cli.md) for all model declaration modes
-(pure YAML, local modules + `_class_` rate calculators, and KMCLib scripts).
+analysis plugin, and the resolved configuration snapshot
+(`.pykmclib/config.yaml`) into `outputs/<date>/<time>` (or `multirun/...` with
+`-m`, or `-o <dir>`). See the [CLI Guide](docs/en/getting-started/cli.md) for
+all model declaration modes (pure YAML/TOML/JSON, local modules + `_class_`
+rate calculators, and KMCLib scripts).
 
 ## Repository layout
 
@@ -238,7 +241,7 @@ src/pykmclib/
 ├── analysis/              On-the-fly & post-run analysis plugins
 ├── plugins/               Custom rate calculators and loop breakers
 ├── io/                    KMCLib-style script loaders
-└── cli/                   Hydra CLI (`app.py`, `__main__.py`, `conf/`)
+└── cli/                   Multi-format CLI (`config.py`, `app.py`, `__main__.py`, `conf/`)
 examples/                  Seven runnable scientific models (see examples/README.md)
 benchmarks/                Performance benchmarks & bit-for-bit `_core` equivalence suite
 tests/                     pytest suite
@@ -323,12 +326,12 @@ For the on-the-fly MSD algorithm, please additionally cite:
 | Solar Designer MD5 | `third_party/KMCLib/c++/externals/zip/md5.tar.gz` | Public Domain (permissive fallback) | Included in sdist; compiled into `_backend` in wheel |
 | pybind11 | Build-time C++ binding headers | `BSD-3-Clause` | Build dependency only |
 | CppUnit 1.12.1 | `third_party/KMCLib/c++/externals/zip/cppunit-1.12.1.tar.gz` | `LGPL-2.1` | Git snapshot only; excluded from sdist and wheels |
-| NumPy / Hydra | Runtime Python dependencies (`numpy`, `hydra-core`) | `BSD-3-Clause` / `MIT` | Installed separately as dependencies |
+| NumPy / PyYAML / tomli | Runtime Python dependencies (`numpy`, `pyyaml`, and `tomli` on Python 3.10) | `BSD-3-Clause` / `MIT` | Installed separately as dependencies |
 
 ## Authors
 
 - LiuGaoyong (liugaoyong_88@163.com) — pykmclib packaging, pybind11 bindings,
-  functional Python layers, Hydra CLI, examples, and bilingual documentation
+  functional Python layers, CLI, examples, and bilingual documentation
 - Mikael Leetmaa — original KMCLib C++ engine and Python front end
 
 ## Links

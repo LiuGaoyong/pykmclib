@@ -1,1 +1,1 @@
-"""Packaged Hydra YAML configurations for ``pykmclib.cli``."""
+"""Packaged default configurations for ``pykmclib.cli``."""

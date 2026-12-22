@@ -1,12 +1,12 @@
 # Top level configuration of the `pykmclib` command.
 #
-# Pick a model with `model=<name>`; a model file may also change the run
-# settings below, and everything can be overridden on the command line.
-defaults:
-  - _self_
-  - model: ???
+# Pick a model with `model=<name>` (YAML, TOML, or JSON) or pass a standalone
+# file with `-c <file.{yaml,toml,json}>`.  A model file may also change the
+# run settings below, and everything can be overridden on the command line.
+model: ???
 
-# Passed to pykmclib.KMCControlParameters. `null` keeps the library default.
+# Passed to pykmclib.KMCControlParameters. `null` (or omitted in TOML) keeps
+# the library default.
 control:
   _target_: pykmclib.KMCControlParameters
   number_of_steps: 1000
@@ -18,7 +18,7 @@ control:
 
 # The trajectory is written into the output directory of the run.
 trajectory:
-  filename: null      # null: do not write a trajectory
+  filename: null      # null (or omitted / "" in TOML): do not write a trajectory
   type: lattice       # lattice | xyz
 
 # Analysis and breaker plugins: a list of objects, each with a `_target_`.
@@ -30,7 +30,3 @@ quiet: false
 
 # MPI mode: auto (activate under mpiexec/mpirun/srun), true, or false (serial).
 mpi: auto
-
-hydra:
-  job:
-    name: pykmclib
