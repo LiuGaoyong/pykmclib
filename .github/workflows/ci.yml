@@ -245,9 +245,19 @@ jobs:
       - name: Run multi-process MPI bridge tests (Linux / macOS)
         if: matrix.mode == 'bridge' && runner.os != 'Windows'
         shell: bash
+        env:
+          # Official mpi4py CI settings for MPICH on single-node cloud runners:
+          # avoid ssh bootstrap / virtual-NIC OFI/UCX probes and busy-poll
+          # starvation on 2-vCPU VMs.
+          HYDRA_LAUNCHER: fork
+          FI_PROVIDER: tcp
+          UCX_TLS: tcp,sm,self
+          MPIR_CVAR_POLLS_BEFORE_YIELD: "1"
+          MPIR_CVAR_CH4_PROGRESS_THROTTLE: "true"
+          MPIR_CVAR_CH4_PROGRESS_THROTTLE_NO_PROGRESS_COUNT: "1"
         run: |
-          .venv/bin/mpiexec -n 2 .venv/bin/python -u -m pytest tests/test_mpi.py -q -p no:cacheprovider
-          PYKMCLIB_MPI=0 .venv/bin/mpiexec -n 2 .venv/bin/python -u -c \
+          .venv/bin/mpiexec -l -print-all-exitcodes -n 2 .venv/bin/python -u -m pytest tests/test_mpi.py -v -p no:cacheprovider
+          PYKMCLIB_MPI=0 .venv/bin/mpiexec -l -print-all-exitcodes -n 2 .venv/bin/python -u -c \
             "import pykmclib; info = pykmclib.mpi_info(); assert not info.active and info.size == 1"
 
       - name: Run multi-process MPI bridge tests (Windows)
