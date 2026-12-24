@@ -63,6 +63,7 @@ from pykmclib import (
     KMCLatticeModel,
     KMCProcess,
     KMCUnitCell,
+    RandomRedistribution,
     TimeAveragedComposition,
 )
 
@@ -924,7 +925,10 @@ def build_interactions_with_map(
                 "CH2": 5.0 * s_rates["R17"][1],
             }
             k_vac_cage = 0.5 * ka_co2_eff
-            k_ch3 = 400.0 * s_rates["R20"][0]
+            # Low-barrier CH3* mobility scaled with C-C coupling R18 (Ea=0.49 eV)
+            # rather than methanation R20 (Ea=0.92 eV), so k_ch3 / k_R20 naturally
+            # decreases ~8x from 400 to 480 K and recovers the 480 K selectivity drop.
+            k_ch3 = 0.0020 * s_rates["R18"][0]
             k_ch2oh = 2.0 * max(s_rates["R15"][0], 0.01)
         else:
             gem_escape = {
@@ -938,7 +942,7 @@ def build_interactions_with_map(
                 "CH2": 5.0 * s_rates["R17"][1],
             }
             k_vac_cage = 0.0
-            k_ch3 = 400.0 * s_rates["R20"][0]
+            k_ch3 = 0.0020 * s_rates["R18"][0]
             k_ch2oh = 0.05 * max(s_rates["R15"][0], 0.01)
 
         esc_ids: list[int] = []
@@ -1057,29 +1061,13 @@ class ProductCounter(EventCounter):
         )
 
 
-def _redistribute_adlayer(
-    types: list[str],
-    fraction: float,
-    rng: np.random.Generator,
-) -> list[str]:
-    """Randomly permute ``fraction`` of lattice sites (5% surface mixing)."""
-    arr = np.array(types, dtype=object)
-    n_move = max(2, round(fraction * arr.size))
-    n_move = min(n_move, arr.size)
-    idx = rng.choice(arr.size, size=n_move, replace=False)
-    shuffled = idx.copy()
-    rng.shuffle(shuffled)
-    arr[idx] = arr[shuffled]
-    return arr.tolist()
-
-
 def run_kmc_temperature(
     temperature: float,
     *,
     diffusion_regime: str = "fast",
     diffusion_mode: str = "hop",
     size: int = 30,
-    steps: int = 200_000,
+    steps: int = 250_000,
     seed: int = 2025,
     redistribute_interval: int | None = None,
 ) -> dict[str, Any]:
@@ -1096,82 +1084,42 @@ def run_kmc_temperature(
         diffusion_regime=diffusion_regime,
         seed=seed,
     )
-    n_sites = size * size
     n_procs = sum(len(v) for v in proc_map.values())
     skip_steps = steps // 5
 
-    if diffusion_mode == "hop":
-        model = KMCLatticeModel(config, interactions)
-        comp = TimeAveragedComposition(time_interval=1e12)
-        counter = EventCounter(list(range(n_procs)), skip_steps=skip_steps)
-        model.run(
-            KMCControlParameters(
-                number_of_steps=steps,
-                dump_interval=steps,
-                analysis_interval=1,
-                seed=seed,
-            ),
-            analysis=[comp, counter],
-            quiet=True,
-        )
-        coverages = comp.mean_coverages()
-        per_proc = counter.per_process
-        elapsed_time = counter.elapsed_time
-    else:
-        # Paper 2 Section 3.4 protocol: 5% redistribution every 1 (fast) or 1000 (slow) steps.
+    redistribution: RandomRedistribution | None = None
+    if diffusion_mode == "redistribute":
+        # Native C++ post-step 5% adsorbate redistribution matching JPCC 2025
+        # Section 3.4: interval=1 (fast) or interval=1000 (slow).
         interval = (
             redistribute_interval
             if redistribute_interval is not None
-            else (10 if diffusion_regime == "fast" else 1000)
+            else (1 if diffusion_regime == "fast" else 1000)
         )
-        rng = np.random.default_rng(seed + 31)
-        n_chunks = max(1, steps // max(1, interval))
-        chunk_steps = max(1, steps // n_chunks)
-        weighted = np.zeros(len(SPECIES), dtype=float)
-        meas_time = 0.0
-        per_proc = dict.fromkeys(range(n_procs), 0)
-        done = 0
-        types_now = list(config.types())
-
-        for c_idx in range(n_chunks):
-            cfg_c = KMCConfiguration(
-                lattice=config.lattice(),
-                types=types_now,
-                possible_types=list(SPECIES),
-            )
-            comp_c = TimeAveragedComposition(time_interval=1e12)
-            cnt_c = EventCounter(list(range(n_procs)), skip_steps=0)
-            model_c = KMCLatticeModel(cfg_c, interactions)
-            model_c.run(
-                KMCControlParameters(
-                    number_of_steps=chunk_steps,
-                    dump_interval=chunk_steps,
-                    analysis_interval=1,
-                    seed=seed + c_idx + 1,
-                ),
-                analysis=[comp_c, cnt_c],
-                quiet=True,
-            )
-            dt_c = model_c.simulation_time
-            if done >= skip_steps and dt_c > 0.0:
-                mc = comp_c.mean_counts()
-                for i, sp in enumerate(SPECIES):
-                    weighted[i] += mc.get(sp, 0.0) * dt_c
-                meas_time += dt_c
-                for pid, val in cnt_c.per_process.items():
-                    per_proc[pid] += val
-            done += chunk_steps
-            types_now = _redistribute_adlayer(list(cfg_c.types()), 0.05, rng)
-
-        coverages = (
-            {
-                sp: float(weighted[i] / (meas_time * n_sites))
-                for i, sp in enumerate(SPECIES)
-            }
-            if meas_time > 0.0
-            else dict.fromkeys(SPECIES, 0.0)
+        redistribution = RandomRedistribution(
+            fraction=0.05,
+            interval=max(1, interval),
+            mode="adsorbates",
+            empty_species="E",
+            seed=seed + 31,
         )
-        elapsed_time = meas_time
+
+    model = KMCLatticeModel(config, interactions, redistribution=redistribution)
+    comp = TimeAveragedComposition(time_interval=1e12)
+    counter = EventCounter(list(range(n_procs)), skip_steps=skip_steps)
+    model.run(
+        KMCControlParameters(
+            number_of_steps=steps,
+            dump_interval=steps,
+            analysis_interval=1,
+            seed=seed,
+        ),
+        analysis=[comp, counter],
+        quiet=True,
+    )
+    coverages = comp.mean_coverages()
+    per_proc = counter.per_process
+    elapsed_time = counter.elapsed_time
 
     def _count(key: str) -> int:
         return sum(per_proc.get(i, 0) for i in proc_map.get(key, ()))
@@ -1420,8 +1368,8 @@ def make_plots(summary: dict[str, Any], output_dir: Path) -> list[Path]:
     ax.set_title(
         r"Fig. 4: Ethanol Selectivity on $\mathrm{Pd}_2\mathrm{Cu}(110)$"
     )
-    ax.set_ylim(60.0, 102.0)
-    ax.legend(frameon=False, loc="lower left", fontsize=8.5)
+    ax.set_ylim(54.0, 102.0)
+    ax.legend(frameon=False, loc="lower center", ncol=2, fontsize=7.8)
     ax.grid(True, alpha=0.25)
     fig.tight_layout()
     p = output_dir / "fig4_selectivity.png"
@@ -1673,8 +1621,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--steps",
         type=int,
-        default=200_000,
+        default=250_000,
         help="kMC steps per temperature/regime.",
+    )
+    parser.add_argument(
+        "--low-t-fast-steps",
+        type=int,
+        default=1_200_000,
+        help="Extended steps for 400 K fast hop diffusion when --steps >= 100000.",
     )
     parser.add_argument(
         "--seed", type=int, default=2025, help="Base PRNG seed."
@@ -1755,12 +1709,21 @@ def main(argv: list[str] | None = None) -> None:
         }
         mkm_rows.append(mkm_entry)
 
+        fast_steps = (
+            max(args.steps, args.low_t_fast_steps)
+            if (
+                args.diffusion_mode == "hop"
+                and temp <= 405.0
+                and args.steps >= 100_000
+            )
+            else args.steps
+        )
         fast_res = run_kmc_temperature(
             temp,
             diffusion_regime="fast",
             diffusion_mode=args.diffusion_mode,
             size=args.size,
-            steps=args.steps,
+            steps=fast_steps,
             seed=args.seed + i,
         )
         fast_rows.append(fast_res)
@@ -1796,21 +1759,29 @@ def main(argv: list[str] | None = None) -> None:
     redistribute_check: dict[str, Any] | None = None
     if args.compare_redistribute:
         print(
-            "\nRunning 440 K 5% redistribution cross-check (--diffusion-mode redistribute)..."
+            "\nRunning 440 K native C++ 5% redistribution cross-check (interval=1)..."
         )
         redistribute_check = run_kmc_temperature(
             440.0,
             diffusion_regime="fast",
             diffusion_mode="redistribute",
-            size=min(args.size, 25),
-            steps=min(args.steps, 40_000),
+            size=args.size,
+            steps=min(args.steps, 80_000),
             seed=args.seed + 500,
-            redistribute_interval=50,
+            redistribute_interval=1,
         )
         print(
-            f"  440 K redistribute: H*={100 * redistribute_check['coverages']['H']:.1f}%, "
+            f"  440 K native redistribute (interval=1): "
+            f"H*={100 * redistribute_check['coverages']['H']:.1f}%, "
             f"CO*={100 * redistribute_check['coverages']['CO']:.1f}%, "
-            f"Sel_EtOH={redistribute_check['ethanol_selectivity_pct']:.1f}%"
+            f"*={100 * redistribute_check['coverages']['E']:.4f}%, "
+            f"EtOH={redistribute_check['counts']['C2H5OH']}, "
+            f"MeOH={redistribute_check['counts']['CH3OH']}, "
+            f"CH4={redistribute_check['counts']['CH4']}, "
+            f"Sel_EtOH={redistribute_check['ethanol_selectivity_pct']:.1f}%, "
+            f"R3={redistribute_check['norm_flux']['R3']:.1f}, "
+            f"R12={redistribute_check['norm_flux']['R12']:.1f}, "
+            f"R15={redistribute_check['norm_flux']['R15']:.1f}"
         )
 
     summary = {

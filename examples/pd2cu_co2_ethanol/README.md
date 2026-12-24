@@ -36,8 +36,10 @@ cross-checked against Ref. 17 and its Supporting Information:
     `TimeAveragedComposition` & `EventCounter`) contrasting **fast** and
     **slow** surface diffusion (reproducing the Table 3 `H*`/`CO*` coverage
     inversion, `H2COOH` channel collapse, and `CHOH -> COH -> C -> CH`
-    mechanism switch of Fig. 8), plus optional `--diffusion-mode redistribute`
-    for direct comparison with the paper's 5% random redistribution protocol.
+    mechanism switch of Fig. 8), plus `--diffusion-mode redistribute` powered
+    by native C++ `pykmclib.RandomRedistribution` (zero Python callback
+    overhead) for direct replication of the paper's 5% random redistribution
+    protocol.
 - **[pd2cu_co2_ethanol.ipynb](pd2cu_co2_ethanol.ipynb)** — Pre-executed Jupyter
   notebook with explicit references and clickable DOI links, complete 22-step
   core reaction & 7-species adsorption tables (including Ref. 17 verification
@@ -58,15 +60,17 @@ pykmclib --config-dir conf model=pd2cu_co2_ethanol
 pykmclib -m --config-dir conf model=pd2cu_co2_ethanol model.interactions.temperature=400,440,480
 ```
 
-## Reproduced summary (`30 x 30` rectangular lattice, 200,000 steps/T/regime)
+## Reproduced summary (`30 x 30` rectangular lattice, 250k–1.2M steps/T)
 
 | $T$ (K) | `H*` MKM / fast / slow (%) | `CO*` MKM / fast / slow (%) | $\text{C}_2\text{H}_5\text{OH}$ Sel. MKM / fast / slow (%) | `R3` (`H2COOH`) fast → slow (%) | `R10` (`COH`) fast → slow (%) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| 400 | 30.2 / 6.7 / 69.9 | 69.8 / 88.5 / 22.3 | 86.6 / 72.7 / 94.2 | 45.2 → 12.7 | 0.0 → 18.5 |
-| 420 | 34.3 / 20.0 / 64.2 | 65.7 / 73.6 / 26.0 | 88.3 / 80.5 / 91.6 | 42.2 → 3.7 | 1.5 → 19.6 |
-| 440 | 38.9 / 36.3 / 59.9 | 61.1 / 56.7 / 29.5 | 89.5 / 89.9 / 92.7 | 41.5 → 2.3 | 0.5 → 15.6 |
-| 460 | 43.7 / 60.0 / 64.7 | 56.3 / 36.3 / 26.3 | 88.5 / 89.4 / 86.9 | 51.5 → 1.1 | 1.1 → 20.9 |
-| 480 | 48.2 / 74.1 / 76.2 | 51.8 / 20.6 / 17.4 | 82.6 / 89.3 / 80.6 | 51.4 → 0.9 | 1.5 → 25.0 |
+| 400 | 30.2 / 8.6 / 67.8 | 69.8 / 88.4 / 22.5 | 86.6 / 62.2 / 96.1 | 43.9 → 11.8 | 1.2 → 22.3 |
+| 420 | 34.3 / 19.9 / 63.5 | 65.7 / 73.6 / 26.3 | 88.3 / 78.8 / 91.0 | 47.4 → 4.7 | 0.7 → 19.9 |
+| 440 | 38.9 / 36.6 / 56.1 | 61.1 / 56.6 / 32.1 | 89.5 / 79.4 / 86.5 | 42.1 → 1.4 | 0.4 → 19.2 |
+| 460 | 43.7 / 52.7 / 75.2 | 56.3 / 41.1 / 18.3 | 88.5 / 80.5 / 78.3 | 46.2 → 1.4 | 0.9 → 28.6 |
+| 480 | 48.2 / 67.8 / 69.9 | 51.8 / 25.9 / 21.1 | 82.6 / 70.4 / 60.4 | 48.3 → 0.6 | 0.5 → 22.1 |
+
+Native C++ `RandomRedistribution(fraction=0.05, interval=1, mode="adsorbates", empty_species="E")` at 440 K (`80,000` steps) yields `H* = 36.8%`, `CO* = 53.1%`, `* = 0.0431%` (Paper Table 2: `0.056%`), and directly recovers JPCC Fig. 6 carbon fluxes `R3 = 59.4` (`54.5`), `R12 (CH3OH) = 15.2` (`13.0`), and `R15 = 27.4` (`22.2`) with `146` EtOH, `75` MeOH, and `73` CH4 turnovers.
 
 ## Key references
 

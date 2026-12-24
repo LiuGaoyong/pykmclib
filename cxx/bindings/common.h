@@ -33,6 +33,7 @@ void bind_latticemap(py::module_ &m);
 void bind_process(py::module_ &m);
 void bind_interactions(py::module_ &m);
 void bind_latticemodel(py::module_ &m);
+void bind_redistributing_model(py::module_ &m);
 void bind_simulationtimer(py::module_ &m);
 void bind_ontheflymsd(py::module_ &m);
 void bind_ratecalculator(py::module_ &m);

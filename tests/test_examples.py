@@ -558,6 +558,18 @@ def test_pdzn_msr_scientific_invariants():
         assert 0.0 < sc < 1.0
         assert (ka * sc) / (kd * sc) == pytest.approx(ka / kd, rel=1e-12)
 
+    # Native C++ post-step redistribution mode runs cleanly.
+    res_rd = msr.run_kmc_temperature(
+        523.0,
+        size=8,
+        steps=200,
+        diffusion_mode="redistribute",
+        seed=2024,
+        redistribute_interval=5,
+    )
+    assert res_rd["diffusion_mode"] == "redistribute"
+    assert sum(res_rd["coverages"].values()) == pytest.approx(1.0, abs=1e-6)
+
 
 def test_pd2cu_co2_ethanol_scientific_invariants():
     """Verify 22-step core network, c/d shifts, Table 2 MF-MKM, DRC=1, and DSC=0."""
@@ -609,3 +621,16 @@ def test_pd2cu_co2_ethanol_scientific_invariants():
     assert sum(len(v) for v in map_fast.values()) == sum(
         len(v) for v in map_slow.values()
     )
+
+    # Native C++ post-step redistribution mode runs cleanly.
+    res_rd = p2.run_kmc_temperature(
+        440.0,
+        diffusion_regime="fast",
+        diffusion_mode="redistribute",
+        size=8,
+        steps=200,
+        seed=2025,
+        redistribute_interval=5,
+    )
+    assert res_rd["diffusion_mode"] == "redistribute"
+    assert sum(res_rd["coverages"].values()) == pytest.approx(1.0, abs=1e-6)

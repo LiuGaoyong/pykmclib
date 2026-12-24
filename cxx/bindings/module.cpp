@@ -18,4 +18,5 @@ PYBIND11_MODULE(_backend, m) {
     bind_simulationtimer(m);
     bind_ontheflymsd(m);
     bind_latticemodel(m);
+    bind_redistributing_model(m);
 }

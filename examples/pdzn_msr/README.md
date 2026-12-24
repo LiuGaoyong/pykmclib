@@ -22,7 +22,8 @@ on periodic hexagonal PdZn(111):
   - Native `pykmclib` `ads-kMC` (`--diffusion-mode hop`, default, C++-fused
     `TimeAveragedComposition` & `EventCounter`) with equilibrium-preserving
     quasi-equilibrium scaling ($K_i = k_{f,i}/k_{b,i}$ conserved), plus
-    `--diffusion-mode redistribute` (5% surface redistribution comparison) and
+    `--diffusion-mode redistribute` (native C++ post-step 5% adsorbate
+    redistribution via `pykmclib.RandomRedistribution`) and
     Guerrero–Wolf `log-kMC` comparison.
   - SI Section S2 / Table SI three-step `ads-kMC` scaling benchmark.
 - **[pdzn_msr.ipynb](pdzn_msr.ipynb)** — Pre-executed Jupyter notebook with
@@ -44,15 +45,17 @@ pykmclib --config-dir conf model=pdzn_msr
 pykmclib -m --config-dir conf model=pdzn_msr model.interactions.temperature=423,523,623
 ```
 
-## Reproduced summary (`30 x 30` hexagonal lattice, 400,000 steps/T)
+## Reproduced summary (`30 x 30` hexagonal lattice, 2,000,000 steps/T)
 
 | $T$ (K) | `*` MKM / `pykmclib` (%) | `OH*` MKM / `pykmclib` (%) | `OH*` Paper Table II (%) | $\text{CO}_2$ Sel. MKM / `pykmclib` (%) | Paper `ads-kMC` Sel. (%) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| 423 | 88.62 / 78.62 | 9.41 / 19.41 | 9.25 / 20.90 | 99.99 / 100.00 | 100.0 |
-| 473 | 97.67 / 92.77 | 1.94 / 6.67 | 1.92 / 6.61 | 99.58 / 84.21 | 99.5 |
-| 523 | 99.52 / 97.76 | 0.38 / 2.00 | 0.39 / 0.92 | 76.97 / 74.29 | 70.1 |
-| 573 | 99.87 / 99.29 | 0.09 / 0.57 | 0.09 / 0.14 | 12.94 / 31.03 | 10.0 |
-| 623 | 99.95 / 99.60 | 0.02 / 0.30 | 0.02 / 0.03 | 1.63 / 11.54 | 0.4 |
+| 423 | 88.62 / 76.37 | 9.41 / 21.68 | 9.25 / 20.90 | 99.99 / 99.50 | 100.0 |
+| 473 | 97.67 / 92.44 | 1.94 / 7.01 | 1.92 / 6.61 | 99.58 / 91.92 | 99.5 |
+| 523 | 99.52 / 97.68 | 0.38 / 2.07 | 0.39 / 0.92 | 76.97 / 74.25 | 70.1 |
+| 573 | 99.87 / 99.21 | 0.09 / 0.64 | 0.09 / 0.14 | 12.94 / 25.00 | 10.0 |
+| 623 | 99.95 / 99.61 | 0.02 / 0.30 | 0.02 / 0.03 | 1.63 / 8.89 | 0.4 |
+
+Native C++ `RandomRedistribution(fraction=0.05, interval=1, mode="adsorbates", empty_species="E")` at 523 K (`300,000` steps) yields `* = 98.55%` and `OH* = 0.94%` (matching Paper Table II `99.00%` / `0.92%`).
 
 ## Key references
 

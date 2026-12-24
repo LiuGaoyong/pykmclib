@@ -41,6 +41,10 @@ from pykmclib._core.Utilities.Trajectory.LatticeTrajectory import (
 from pykmclib._core.Utilities.Trajectory.XYZTrajectory import XYZTrajectory
 from pykmclib.analysis.composition import TimeAveragedComposition
 from pykmclib.analysis.events import EventCounter
+from pykmclib.plugins.redistribution import (
+    RandomRedistribution,
+    RedistributionMode,
+)
 
 from .backend import Backend as _Backend
 from .control import KMCControlParameters
@@ -91,14 +95,69 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         self,
         configuration: _CoreKMCConfiguration | None = None,
         interactions: _CoreKMCInteractions | None = None,
+        *,
+        redistribution: RandomRedistribution | None = None,
     ) -> None:
+        if redistribution is not None and not isinstance(
+            redistribution, RandomRedistribution
+        ):
+            raise TypeError(
+                "'redistribution' must be a RandomRedistribution instance or None"
+            )
         super().__init__(
             configuration=configuration,
             interactions=interactions,
         )
         self._configuration = configuration
         self._interactions = interactions
+        self._redistribution = redistribution
+        self._redist_seeded = False
         self._steps_executed = 0
+
+    def _ensure_redistribution_backend(self) -> Any:
+        """Return a C++ ``RedistributingLatticeModel``, upgrading lazily if needed."""
+        existing = getattr(self, "_KMCLatticeModel__backend", None)
+        if isinstance(existing, _Backend.RedistributingLatticeModel):
+            return existing
+        if self._configuration is None or self._interactions is None:
+            raise Error(
+                "Model configuration or interactions is not initialized."
+            )
+        cpp_config = self._configuration._backend()
+        cpp_lattice_map = self._configuration._latticeMap()
+        cpp_interactions = self._interactions._backend(
+            self._configuration.possibleTypes(),
+            cpp_lattice_map.nBasis(),
+            self._configuration,
+        )
+        cpp_timer = getattr(self, "_KMCLatticeModel__cpp_timer", None)
+        if cpp_timer is None:
+            cpp_timer = _Backend.SimulationTimer()
+            setattr(self, "_KMCLatticeModel__cpp_timer", cpp_timer)  # noqa: B010
+        # Drop any existing LatticeModel before creating RedistributingLatticeModel
+        # so only one engine holds matching tables for cpp_interactions.
+        setattr(self, "_KMCLatticeModel__backend", None)  # noqa: B010
+        cpp_model = _Backend.RedistributingLatticeModel(
+            cpp_config,
+            cpp_timer,
+            cpp_lattice_map,
+            cpp_interactions,
+        )
+        setattr(self, "_KMCLatticeModel__backend", cpp_model)  # noqa: B010
+        return cpp_model
+
+    def _backend(self) -> Any:
+        if (
+            self._redistribution is not None
+            and getattr(self, "_KMCLatticeModel__backend", None) is None
+        ):
+            return self._ensure_redistribution_backend()
+        return super()._backend()
+
+    @property
+    def redistribution(self) -> RandomRedistribution | None:
+        """Default post-step :class:`RandomRedistribution` policy, if configured."""
+        return self._redistribution
 
     @property
     def simulation_time(self) -> float:
@@ -133,6 +192,56 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         """The :class:`KMCInteractions` bound to this model."""
         return self._interactions
 
+    def redistribute(
+        self,
+        fraction: float = 0.05,
+        *,
+        mode: RedistributionMode = "auto",
+        empty_species: str | Sequence[str] | None = None,
+        species: Sequence[str] | None = None,
+        basis_sites: Sequence[int] | None = None,
+        seed: int | None = None,
+    ) -> int:
+        """Execute one in-place C++ incremental random redistribution step.
+
+        Species counts within every basis sublattice are strictly conserved,
+        ``latestEventProcess()`` and ``latestEventSite()`` are preserved, and
+        only neighborhoods of mutated sites are re-matched.
+
+        :returns: Number of lattice sites whose occupancy actually changed.
+        """
+        policy = RandomRedistribution(
+            fraction=fraction,
+            interval=1,
+            mode=mode,
+            empty_species=empty_species,
+            species=species,
+            basis_sites=basis_sites,
+            seed=seed,
+        )
+        cpp_model = self._ensure_redistribution_backend()
+        (
+            _,
+            r_fraction,
+            r_mode,
+            r_empty,
+            r_allowed,
+            r_basis,
+            r_seed64,
+        ) = policy.resolve_for_backend(
+            self._configuration,
+            int(cpp_model.latticeMap().nBasis()),
+            fallback_seed=0,
+        )
+        if seed is not None:
+            cpp_model.seedRedistribution(r_seed64)
+            self._redist_seeded = True
+        return int(
+            cpp_model.redistribute(
+                r_fraction, r_mode, r_empty, r_allowed, r_basis
+            )
+        )
+
     def step(self, n: int = 1) -> float:
         """Advance the simulation by ``n`` elementary KMC steps.
 
@@ -144,13 +253,53 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         count = int(n)
         if count < 0:
             raise ValueError("step count 'n' must be non-negative")
-        cpp_model = self._backend()
+        redist = self._redistribution
+        r_interval = 1
+        r_fraction = 0.05
+        r_mode = 0
+        r_empty: list[int] = []
+        r_allowed: list[int] = []
+        r_basis: list[int] = []
+        if redist is not None:
+            cpp_model = self._ensure_redistribution_backend()
+            (
+                r_interval,
+                r_fraction,
+                r_mode,
+                r_empty,
+                r_allowed,
+                r_basis,
+                r_seed64,
+            ) = redist.resolve_for_backend(
+                self._configuration,
+                int(cpp_model.latticeMap().nBasis()),
+                fallback_seed=0,
+            )
+            if not self._redist_seeded:
+                cpp_model.seedRedistribution(r_seed64)
+                self._redist_seeded = True
+        else:
+            cpp_model = self._backend()
         if count == 0:
             return self.simulation_time
         remaining = count
         while remaining > 0:
             chunk = min(remaining, _MAX_CPP_CHUNK)
-            done = int(cpp_model.runSteps(chunk))
+            if redist is not None:
+                done = int(
+                    cpp_model.runStepsRedistributed(
+                        chunk,
+                        self._steps_executed,
+                        r_interval,
+                        r_fraction,
+                        r_mode,
+                        r_empty,
+                        r_allowed,
+                        r_basis,
+                    )
+                )
+            else:
+                done = int(cpp_model.runSteps(chunk))
             self._steps_executed += done
             if done < chunk:
                 if cpp_model.interactions().totalAvailableSites() == 0:
@@ -169,6 +318,7 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         trajectory_type: str | None,
         analysis: Sequence[_CoreKMCAnalysisPlugin] | None,
         breakers: Sequence[_CoreKMCBreakerPlugin] | None,
+        redistribution: RandomRedistribution | None = None,
     ) -> None:
         """Execute the KMC loop with C++ chunked stepping, bit-identical to _core."""
         use_trajectory = True
@@ -231,11 +381,46 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
             control_parameters.seed(),
         )
 
+        if redistribution is not None:
+            for ap in analysis_list:
+                if isinstance(ap, _CoreOnTheFlyMSD):
+                    raise Error(
+                        "OnTheFlyMSD cannot be combined with "
+                        "RandomRedistribution because non-local random "
+                        "redistribution breaks continuous atom-ID trajectories."
+                    )
+
         prettyPrint(" KMCLib: setting up the backend C++ object.")
-        cpp_model = self._backend()
+        if redistribution is not None:
+            cpp_model = self._ensure_redistribution_backend()
+        else:
+            cpp_model = self._backend()
         cpp_timer = getattr(self, "_KMCLatticeModel__cpp_timer", None)
         if cpp_timer is None:
             raise Error("Backend simulation timer was not initialized.")
+
+        r_interval = 1
+        r_fraction = 0.05
+        r_mode = 0
+        r_empty: list[int] = []
+        r_allowed: list[int] = []
+        r_basis: list[int] = []
+        if redistribution is not None:
+            (
+                r_interval,
+                r_fraction,
+                r_mode,
+                r_empty,
+                r_allowed,
+                r_basis,
+                r_seed64,
+            ) = redistribution.resolve_for_backend(
+                self._configuration,
+                int(cpp_model.latticeMap().nBasis()),
+                fallback_seed=int(control_parameters.seed()),
+            )
+            cpp_model.seedRedistribution(r_seed64)
+            self._redist_seeded = True
 
         verbosity = int(getattr(self, "_KMCLatticeModel__verbosity_level", 0))
         if verbosity > 9:
@@ -396,6 +581,10 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                                 configuration=self._configuration,
                             )
                     cpp_model.singleStep()
+                    if redistribution is not None and step % r_interval == 0:
+                        cpp_model.redistribute(
+                            r_fraction, r_mode, r_empty, r_allowed, r_basis
+                        )
                     self._steps_executed += 1
                     now = cpp_timer.simulationTime()
                     if step % n_analyse == 0:
@@ -461,14 +650,33 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                         event_specs = [
                             ev._export_cpp_state() for ev in fused_event_plugins
                         ]
-                        done_raw, comp_out, event_out = cpp_model.runStepsFused(
-                            chunk,
-                            cpp_timer,
-                            step,
-                            fused_msd_backends,
-                            comp_specs,
-                            event_specs,
-                        )
+                        if redistribution is not None:
+                            done_raw, comp_out, event_out = (
+                                cpp_model.runStepsFusedRedistributed(
+                                    chunk,
+                                    cpp_timer,
+                                    step,
+                                    comp_specs,
+                                    event_specs,
+                                    r_interval,
+                                    r_fraction,
+                                    r_mode,
+                                    r_empty,
+                                    r_allowed,
+                                    r_basis,
+                                )
+                            )
+                        else:
+                            done_raw, comp_out, event_out = (
+                                cpp_model.runStepsFused(
+                                    chunk,
+                                    cpp_timer,
+                                    step,
+                                    fused_msd_backends,
+                                    comp_specs,
+                                    event_specs,
+                                )
+                            )
                         done = int(done_raw)
                         if done > 0:
                             for msd_plugin in fused_msd_plugins:
@@ -493,7 +701,21 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                         ):
                             ev._import_cpp_state(state, done)
                     else:
-                        done = int(cpp_model.runSteps(chunk))
+                        if redistribution is not None:
+                            done = int(
+                                cpp_model.runStepsRedistributed(
+                                    chunk,
+                                    step,
+                                    r_interval,
+                                    r_fraction,
+                                    r_mode,
+                                    r_empty,
+                                    r_allowed,
+                                    r_basis,
+                                )
+                            )
+                        else:
+                            done = int(cpp_model.runSteps(chunk))
 
                     step += done
                     self._steps_executed += done
@@ -552,6 +774,7 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         seed: int | None = None,
         dump_time_interval: float | None = None,
         rng_type: str | None = None,
+        redistribution: RandomRedistribution | None = None,
     ) -> None:
         """Run the KMC simulation loop.
 
@@ -576,7 +799,19 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
             ``control_parameters`` is omitted.
         :param rng_type: Shorthand RNG algorithm name when ``control_parameters``
             is omitted.
+        :param redistribution: Optional :class:`RandomRedistribution` policy
+            executed natively in C++ after every ``interval`` steps. Overrides
+            any policy attached at model construction when provided.
         """
+        if redistribution is not None and not isinstance(
+            redistribution, RandomRedistribution
+        ):
+            raise TypeError(
+                "'redistribution' must be a RandomRedistribution instance or None"
+            )
+        active_redistribution = (
+            self._redistribution if redistribution is None else redistribution
+        )
         has_shorthand = any(
             val is not None
             for val in (
@@ -640,6 +875,7 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
                 trajectory_type=trajectory_type,
                 analysis=resolved_analysis,
                 breakers=resolved_breakers,
+                redistribution=active_redistribution,
             )
 
     def __repr__(self) -> str:

@@ -175,8 +175,16 @@ def run(
             interactions.setRateCalculator(
                 rate_calculator=_rate_calculator(rate_spec)
             )
+        raw_redistribution = model_cfg.get("redistribution")
+        redistribution = (
+            instantiate(raw_redistribution)
+            if raw_redistribution is not None
+            else None
+        )
         model = KMCLatticeModel(
-            configuration=configuration, interactions=interactions
+            configuration=configuration,
+            interactions=interactions,
+            redistribution=redistribution,
         )
 
         control_parameters = instantiate(control_cfg)

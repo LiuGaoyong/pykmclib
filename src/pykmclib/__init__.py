@@ -69,6 +69,7 @@ from .io import (
 from .plugins import (
     KMCBreakerPlugin,
     KMCRateCalculatorPlugin,
+    RandomRedistribution,
     TimeLimitBreaker,
     configure_rate_calculator,
 )
@@ -97,6 +98,7 @@ __all__ = [
     "MPIInfo",
     "OnTheFlyMSD",
     "ProcessStatistics",
+    "RandomRedistribution",
     "TimeAveragedComposition",
     "TimeLimitBreaker",
     "TimeStepDistribution",

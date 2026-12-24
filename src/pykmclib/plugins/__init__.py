@@ -7,10 +7,13 @@ from .rate_calculator import (
     KMCRateCalculatorPlugin,
     configure_rate_calculator,
 )
+from .redistribution import RandomRedistribution, RedistributionMode
 
 __all__ = [
     "KMCBreakerPlugin",
     "KMCRateCalculatorPlugin",
+    "RandomRedistribution",
+    "RedistributionMode",
     "TimeLimitBreaker",
     "configure_rate_calculator",
 ]
