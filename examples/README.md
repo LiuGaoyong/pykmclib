@@ -1,12 +1,12 @@
 # pykmclib examples
 
-Seven lattice kinetic Monte Carlo models, each in its own directory with a
+Nine lattice kinetic Monte Carlo models, each in its own directory with a
 runnable script, a README comparing the simulation against an exact analytical
 result or primary literature, and (except for the first, which ships inside
 `pykmclib/cli/conf`) a YAML configuration for the `pykmclib` command. The first
 three are adapted from the
 [KMCLib manual](http://leetmaa.github.io/KMCLib/manual-v1.1/); the remaining
-four are surface models from the literature.
+six are surface catalysis and adlayer models from the literature.
 
 | Example | Model | Checked against | Run time |
 | ------- | ----- | --------------- | -------- |
@@ -17,6 +17,8 @@ four are surface models from the literature.
 | [zgb](zgb/) | Ziff–Gulari–Barshad model of CO oxidation | kinetic phase transitions `y₁`, `y₂` (Ziff et al. 1986), exact flux balance `TOF = y θ_E` | ~25 s |
 | [ruo2_co_oxidation](ruo2_co_oxidation/) | CO oxidation at RuO₂(110), 22 process kinds from DFT energies | turnover frequency with ratio-estimator block errors and site occupations (Reuter & Scheffler 2006) | ~1 min |
 | [co_induced_clustering](co_induced_clustering/) | CO-driven clustering of Cu adatoms on Cu(111), exact 4-term Table S2 reduction | exact detailed balance, bare Cu cores, CO-decorated rim (`CO/atom ≈ 0.33`, Xu et al. 2023) | ~1 s |
+| [pdzn_msr](pdzn_msr/) | methanol steam reforming (MSR) on hexagonal PdZn(111), 28 elementary steps, MF-MKM + `ads-kMC` + `log-kMC` + DRC | Table II coverages, `OH*` elevation, Fig. 4 $\text{CO}_2$ selectivity & SI Table SI (Jiang et al. 2024; Rameshan et al. 2010) | ~3 min |
+| [pd2cu_co2_ethanol](pd2cu_co2_ethanol/) | $\text{CO}_2$ hydrogenation to ethanol on rectangular $\text{Pd}_2\text{Cu}(110)$, 22 core steps, MF-MKM + DRC/DSC + fast/slow `ads-kMC` | Tables 2–3 coverages, Fig. 4 ethanol selectivity, Fig. 5 DRC/DSC & Fig. 8 diffusion mechanism switch (Jiang et al. 2025; Guo et al. 2024) | ~4 min |
 
 Which example demonstrates which part of `pykmclib`:
 
@@ -26,7 +28,8 @@ Which example demonstrates which part of `pykmclib`:
 | several sites per unit cell, `basis_sites` | `diffusion_3d`, `ruo2_co_oxidation` |
 | processes on pairs of sites | `diffusion_1d`, `diffusion_3d`, `zgb`, `ruo2_co_oxidation` |
 | `OnTheFlyMSD` | `diffusion_1d`, `diffusion_3d` |
-| `TimeAveragedComposition` / `EventCounter` (C++-fused) | `langmuir`, `zgb` |
+| `TimeAveragedComposition` / `EventCounter` (C++-fused) | `langmuir`, `zgb`, `pdzn_msr`, `pd2cu_co2_ethanol` |
+| multi-step heterogeneous catalysis (`ads-kMC`, MF-MKM, DRC/DSC, notebooks) | `pdzn_msr`, `pd2cu_co2_ethanol` |
 | custom rates: `KMCRateCalculatorPlugin`, `.configured(...)`, built-in C++ calculators | `ising`, `co_induced_clustering` |
 | rates from a cluster expansion with exact detailed balance | `co_induced_clustering` |
 | custom analysis (`KMCAnalysisPlugin`) & residence-time weighting | `ising`, `ruo2_co_oxidation`, `co_induced_clustering` |
@@ -117,5 +120,11 @@ standalone Python scripts and CLI sweeps.
 - L. Xu, K. G. Papanikolaou, B. A. J. Lechner, L. Je, G. A. Somorjai, M. Salmeron and
   M. Mavrikakis, Science 380 (2023) 70.
   DOI: [10.1126/science.add0089](https://doi.org/10.1126/science.add0089)
+- Y. Jiang, Y. Huang, H. Guo, H. Zhu and Z.-X. Chen, J. Chem. Phys. 161 (2024) 024701.
+  DOI: [10.1063/5.0206139](https://doi.org/10.1063/5.0206139)
+- H. Guo, H. Zhu, G.-Y. Liu and Z.-X. Chen, ACS Catal. 14 (2024) 5720.
+  DOI: [10.1021/acscatal.4c00067](https://doi.org/10.1021/acscatal.4c00067)
+- Y. Jiang, H. Guo, F. Cheng and Z.-X. Chen, J. Phys. Chem. C 129 (2025) 8096.
+  DOI: [10.1021/acs.jpcc.4c08652](https://doi.org/10.1021/acs.jpcc.4c08652)
 
 Each example README lists the full citations for its model.

@@ -1,0 +1,38 @@
+# @package _global_
+#
+# CO2 hydrogenation to ethanol on Pd2Cu(110) from Jiang et al.,
+# J. Phys. Chem. C 129(17), 8096-8105 (2025), DOI: 10.1021/acs.jpcc.4c08652
+# (core network and Ref. 17 adsorption parameters from Guo et al.,
+# ACS Catal. 14, 5720-5734 (2024), DOI: 10.1021/acscatal.4c00067).
+#
+# Run from examples/pd2cu_co2_ethanol/:
+#   pykmclib --config-dir conf model=pd2cu_co2_ethanol
+#   pykmclib -m --config-dir conf model=pd2cu_co2_ethanol model.interactions.temperature=400,420,440,460,480
+model:
+  configuration:
+    _target_: pd2cu_co2_ethanol.build_configuration
+    size: 30
+    temperature: 440.0
+    diffusion_regime: fast
+  interactions:
+    _target_: pd2cu_co2_ethanol.build_interactions
+    temperature: 440.0          # K (400-480 K)
+    diffusion_regime: fast      # fast or slow
+    diffusion_mode: hop         # native pykmclib KMCProcess.hop diffusion
+  rate_calculator: null
+
+control:
+  number_of_steps: 250000
+  dump_interval: 25000
+  analysis_interval: 1
+  seed: 2025
+
+analysis:
+  # Residence-time-weighted coverages across all 22 Pd2Cu(110) surface states.
+  - _target_: pykmclib.TimeAveragedComposition
+    time_interval: 1.0
+  # Product desorption counter across C2H5OH, CH3OH, CH4, and CO channels.
+  - _target_: pd2cu_co2_ethanol.ProductCounter
+    temperature: 440.0
+    diffusion_regime: fast
+    skip_steps: 50000

@@ -234,3 +234,4 @@ scratch/
 examples/*/output/
 outputs/
 multirun/
+**/.DS_Store

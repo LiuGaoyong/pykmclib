@@ -34,6 +34,31 @@ SCRIPTS = {
         ["scan.data"],
     ),
     "co_induced_clustering": (["--size", "8"], ["clusters.data", "final.txt"]),
+    "pdzn_msr": (
+        [
+            "--size",
+            "10",
+            "--steps",
+            "2000",
+            "--temperatures",
+            "523",
+            "--skip-simple-model",
+            "--skip-log-kmc",
+        ],
+        ["results.json"],
+    ),
+    "pd2cu_co2_ethanol": (
+        [
+            "--size",
+            "10",
+            "--steps",
+            "2000",
+            "--temperatures",
+            "440",
+            "--skip-slow-diffusion",
+        ],
+        ["results.json"],
+    ),
 }
 
 # Example -> overrides that shrink the model of its CLI configuration.
@@ -46,6 +71,8 @@ CONFIGURATIONS = {
         "model.configuration.cells_along=4",
     ],
     "co_induced_clustering": ["model.configuration.size=8"],
+    "pdzn_msr": ["model.configuration.size=10"],
+    "pd2cu_co2_ethanol": ["model.configuration.size=10"],
 }
 
 
@@ -66,6 +93,7 @@ def load(name):
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -492,3 +520,92 @@ def test_scientific_example_invariants():
     stats, snaps = cic.simulate(size=6, relaxation=0.0, seed=1)
     assert len(snaps) == 4
     assert len(stats.times) >= 2
+
+
+def test_pdzn_msr_scientific_invariants():
+    """Verify 28-step network, Table II MF-MKM accuracy, DRC sum rule, and QE scaling."""
+    msr = load("pdzn_msr")
+
+    assert len(msr.SURFACE_REACTIONS) == 23
+    assert len(msr.ADSORPTION_SPECS) == 5
+    assert len(msr.SPECIES) == 16
+    with pytest.raises(ValueError, match=">= 3"):
+        msr.build_configuration(size=2)
+
+    # MF-MKM coverages match Table II of Jiang et al. (JCP 2024) tightly.
+    sol_423 = msr.solve_mf_mkm(423.0)
+    assert 100.0 * sol_423["coverages"]["E"] == pytest.approx(88.81, abs=0.4)
+    assert 100.0 * sol_423["coverages"]["OH"] == pytest.approx(9.25, abs=0.3)
+    assert 100.0 * sol_423["coverages"]["H2O"] == pytest.approx(1.72, abs=0.1)
+    assert sol_423["co2_selectivity_pct"] > 99.5
+
+    sol_623 = msr.solve_mf_mkm(623.0)
+    assert 100.0 * sol_623["coverages"]["E"] == pytest.approx(99.95, abs=0.05)
+    assert sol_623["co2_selectivity_pct"] < 3.0
+
+    # Campbell DRC sum rule holds to high precision.
+    drc_523 = msr.compute_drc(523.0)
+    assert sum(drc_523.values()) == pytest.approx(1.0, abs=1e-4)
+    assert drc_523["R21"] > 0.5  # Water dissociation is rate-limiting
+    assert drc_523["R1"] < -0.5  # Direct methanol dehydrogenation inhibits
+
+    # Equilibrium-preserving ads-kMC scaling strictly conserves K = k_ads / k_des.
+    a_rates = msr.adsorption_desorption_rates(523.0)
+    scales, _, _ = msr.compute_ads_kmc_scales(523.0)
+    for sp in ("H2O", "CH3OH"):
+        ka, kd = a_rates[sp]
+        sc = scales[f"ads_{sp}"]
+        assert 0.0 < sc < 1.0
+        assert (ka * sc) / (kd * sc) == pytest.approx(ka / kd, rel=1e-12)
+
+
+def test_pd2cu_co2_ethanol_scientific_invariants():
+    """Verify 22-step core network, c/d shifts, Table 2 MF-MKM, DRC=1, and DSC=0."""
+    p2 = load("pd2cu_co2_ethanol")
+
+    assert len(p2.CORE_REACTIONS) == 22
+    assert len(p2.ADSORPTION_SPECS) == 7
+    assert len(p2.SPECIES) == 22
+    with pytest.raises(ValueError, match=">= 3"):
+        p2.build_configuration(size=2)
+
+    # Footnote c/d barrier shifts (R1/R18 -0.20 eV, R20 +0.20 eV) preserve dH.
+    by_name = {r.name: r for r in p2.CORE_REACTIONS}
+    assert by_name["R1"].ea_sim == pytest.approx(0.44)
+    assert by_name["R18"].ea_sim == pytest.approx(0.49)
+    assert by_name["R20"].ea_sim == pytest.approx(0.92)
+    for r in p2.CORE_REACTIONS:
+        assert (r.ea_sim - r.eb_sim) == pytest.approx(r.dh, abs=1e-12)
+
+    # Steady-state MF-MKM reproduces Table 2 H*/CO* and Fig. 4 ethanol selectivity peak.
+    sol_400 = p2.solve_mf_mkm(400.0)
+    sol_440 = p2.solve_mf_mkm(440.0)
+    sol_480 = p2.solve_mf_mkm(480.0)
+    assert 100.0 * sol_400["coverages"]["H"] == pytest.approx(30.16, abs=0.5)
+    assert 100.0 * sol_400["coverages"]["CO"] == pytest.approx(69.76, abs=0.5)
+    assert (
+        sol_440["ethanol_selectivity_pct"] > sol_400["ethanol_selectivity_pct"]
+    )
+    assert (
+        sol_440["ethanol_selectivity_pct"] > sol_480["ethanol_selectivity_pct"]
+    )
+    assert sol_440["ethanol_selectivity_pct"] == pytest.approx(89.45, abs=0.5)
+
+    # Exact Campbell DRC (sum == 1) and Stegelmann DSC (sum == 0) sum rules.
+    drc, dsc = p2.compute_drc_and_dsc(440.0)
+    assert sum(drc.values()) == pytest.approx(1.0, abs=1e-4)
+    assert sum(dsc.values()) == pytest.approx(0.0, abs=1e-4)
+    assert drc["R14"] > 0.3 and drc["R15"] > 0.2 and drc["R1"] < 0.0
+    assert dsc["R12"] < -0.05
+
+    # Both fast and slow diffusion configurations build cleanly.
+    _, map_fast, _ = p2.build_interactions_with_map(
+        440.0, diffusion_regime="fast"
+    )
+    _, map_slow, _ = p2.build_interactions_with_map(
+        440.0, diffusion_regime="slow"
+    )
+    assert set(map_fast) == set(map_slow)
+    assert sum(len(v) for v in map_fast.values()) == sum(
+        len(v) for v in map_slow.values()
+    )

@@ -1,0 +1,17 @@
+# Local reference papers and supporting information (never commit)
+**/*.pdf
+**/*.doc
+**/*.docx
+**/*.xls
+**/*.xlsx
+**/*.zip
+**/*.tar.gz
+**/*.rar
+**/*.7z
+*/paper/
+*/si/
+*/references/
+
+# Local Chinese companion notebooks (keep English notebooks tracked)
+**/*_zh.ipynb
+**/.DS_Store
