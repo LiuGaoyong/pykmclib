@@ -80,6 +80,37 @@ class KMCInteractions(_CoreKMCInteractions):
             )
         super().setRateCalculator(rate_calculator=rate_calculator)
 
+    def _backend(
+        self,
+        possible_types: dict[str, int],
+        n_basis: int,
+        configuration: Any,
+    ) -> Any:
+        """Build an isolated C++ ``Interactions`` backend for each model.
+
+        Upstream C++ ``Interactions`` stores raw ``Process*`` pointers into its
+        own ``processes_`` vector and relies on the compiler-generated shallow
+        copy constructor when embedded in ``LatticeModel`` or
+        ``RedistributingLatticeModel``.  Sharing one cached C++ ``Interactions``
+        across two models therefore aliases their ``Process`` site tables
+        (corrupting ``Process::removeSite``) and reuses the first model's rate
+        calculator.  Constructing a fresh backend per call isolates every model
+        while ``py::keep_alive`` preserves earlier models' backends.
+        """
+        prev_backend = getattr(self, "_KMCInteractions__backend", None)
+        prev_rc = getattr(self, "_KMCInteractions__rate_calculator", None)
+        setattr(self, "_KMCInteractions__backend", None)  # noqa: B010
+        try:
+            return super()._backend(possible_types, n_basis, configuration)
+        except Exception:
+            setattr(  # noqa: B010
+                self, "_KMCInteractions__backend", prev_backend
+            )
+            setattr(  # noqa: B010
+                self, "_KMCInteractions__rate_calculator", prev_rc
+            )
+            raise
+
     def __len__(self) -> int:
         return self._n_processes
 

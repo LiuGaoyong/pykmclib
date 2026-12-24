@@ -1032,3 +1032,133 @@ def test_continued_run_dump_time_interval_advances_from_t0(tmp_path):
     assert times[0] == pytest.approx(t0, rel=1e-9)
     assert t0 < times[1] <= t0 + 1.0
     assert all(times[i + 1] > times[i] for i in range(len(times) - 1))
+
+
+def test_reusing_interactions_across_models_isolates_matching_and_rates():
+    """Sharing one KMCInteractions across models must isolate C++ process state."""
+    from pykmclib._core.CoreComponents.KMCInteractions import (
+        KMCInteractions as CoreKMCInteractions,
+    )
+
+    cell = KMCUnitCell(cell_vectors=np.eye(3), basis_points=[[0, 0, 0]])
+    lattice = KMCLattice(
+        unit_cell=cell, repetitions=(6, 1, 1), periodic=(True, False, False)
+    )
+
+    # Multi-site hops with implicit wildcards mutate match lists on init;
+    # sharing one KMCInteractions across two models and a redistribution upgrade
+    # must never corrupt either model's process site tables.
+    processes = [
+        KMCProcess.hop([1, 0, 0], "A", "V", rate_constant=2.0),
+        KMCProcess.hop([-1, 0, 0], "A", "V", rate_constant=2.0),
+    ]
+    shared_inter = KMCInteractions(processes, implicit_wildcards=True)
+
+    cfg1 = KMCConfiguration.from_uniform(
+        lattice, "V", overrides={0: "A", 2: "A"}, possible_types=["A", "V"]
+    )
+    cfg2 = KMCConfiguration.from_uniform(
+        lattice, "V", overrides={4: "A"}, possible_types=["A", "V"]
+    )
+    m1 = KMCLatticeModel(cfg1, shared_inter)
+    m2 = KMCLatticeModel(cfg2, shared_inter)
+
+    # Interleaved stepping across both models must match fresh independent runs.
+    ref_cfg1 = KMCConfiguration.from_uniform(
+        lattice, "V", overrides={0: "A", 2: "A"}, possible_types=["A", "V"]
+    )
+    ref_cfg2 = KMCConfiguration.from_uniform(
+        lattice, "V", overrides={4: "A"}, possible_types=["A", "V"]
+    )
+    ref1 = KMCLatticeModel(
+        ref_cfg1, KMCInteractions(processes, implicit_wildcards=True)
+    )
+    ref2 = KMCLatticeModel(
+        ref_cfg2, KMCInteractions(processes, implicit_wildcards=True)
+    )
+
+    m1.run(steps=20, dump_interval=20, seed=101, quiet=True)
+    m2.run(steps=15, dump_interval=15, seed=202, quiet=True)
+    m1.run(steps=20, dump_interval=20, seed=303, quiet=True)
+    m2.run(steps=15, dump_interval=15, seed=404, quiet=True)
+
+    ref1.run(steps=20, dump_interval=20, seed=101, quiet=True)
+    ref1.run(steps=20, dump_interval=20, seed=303, quiet=True)
+    ref2.run(steps=15, dump_interval=15, seed=202, quiet=True)
+    ref2.run(steps=15, dump_interval=15, seed=404, quiet=True)
+
+    assert m1.configuration.types() == ref1.configuration.types()
+    assert m2.configuration.types() == ref2.configuration.types()
+    assert m1.available_sites == ref1.available_sites
+    assert m2.available_sites == ref2.available_sites
+    assert m1.total_rate == pytest.approx(ref1.total_rate)
+    assert m2.total_rate == pytest.approx(ref2.total_rate)
+
+    # Upgrading m1 to RedistributingLatticeModel must not corrupt m2 or m1's
+    # wildcard-expanded match lists.
+    m1.redistribute(fraction=0.5, mode="adsorbates", empty_species="V", seed=7)
+    m1.step(10)
+    m2.step(10)
+    assert m1.configuration.type_counts()["A"] == 2
+    assert m2.configuration.type_counts()["A"] == 1
+
+    # Custom rate calculator instances must also stay bound to each model's
+    # own configuration when reusing one KMCInteractions instance.
+    seen_configs: list[int] = []
+
+    class ConfigTrackingRate(KMCRateCalculatorPlugin):
+        def __init__(self, configuration):
+            super().__init__(configuration)
+            seen_configs.append(id(configuration))
+
+        def rate(
+            self,
+            coords,
+            types_before,
+            types_after,
+            rate_constant,
+            process_number,
+            global_coordinate,
+        ):
+            return rate_constant
+
+    rc_inter = KMCInteractions(
+        [
+            KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+            KMCProcess.site_reaction("B", "A", rate_constant=1.0),
+        ],
+        rate_calculator=ConfigTrackingRate,
+    )
+    rc_cfg1 = KMCConfiguration.from_uniform(
+        lattice, "A", possible_types=["A", "B"]
+    )
+    rc_cfg2 = KMCConfiguration.from_uniform(
+        lattice, "B", possible_types=["A", "B"]
+    )
+    rc_m1 = KMCLatticeModel(rc_cfg1, rc_inter)
+    rc_m2 = KMCLatticeModel(rc_cfg2, rc_inter)
+    rc_m1.step(5)
+    rc_m2.step(5)
+    rc_m1.step(5)
+    assert seen_configs == [id(rc_cfg1), id(rc_cfg2)]
+
+    # Raw upstream _core KMCInteractions passed to KMCLatticeModel is isolated too.
+    core_inter = CoreKMCInteractions(
+        [
+            KMCProcess.site_reaction("A", "B", rate_constant=1.0),
+            KMCProcess.site_reaction("B", "A", rate_constant=1.0),
+        ]
+    )
+    c_cfg1 = KMCConfiguration.from_uniform(
+        lattice, "A", possible_types=["A", "B"]
+    )
+    c_cfg2 = KMCConfiguration.from_uniform(
+        lattice, "B", possible_types=["A", "B"]
+    )
+    cm1 = KMCLatticeModel(c_cfg1, core_inter)
+    cm2 = KMCLatticeModel(c_cfg2, core_inter)
+    cm1.step(5)
+    cm2.step(5)
+    cm1.step(5)
+    assert cm1.available_sites == 6
+    assert cm2.available_sites == 6

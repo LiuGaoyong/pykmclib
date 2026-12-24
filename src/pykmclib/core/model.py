@@ -49,6 +49,7 @@ from pykmclib.plugins.redistribution import (
 from .backend import Backend as _Backend
 from .control import KMCControlParameters
 from .exceptions import Error
+from .interactions import KMCInteractions
 
 __all__ = ["KMCLatticeModel", "simulation_time", "suppress_output"]
 
@@ -114,6 +115,40 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         self._redist_seeded = False
         self._steps_executed = 0
 
+    def _build_fresh_interactions_backend(self, cpp_lattice_map: Any) -> Any:
+        """Create a dedicated C++ ``Interactions`` backend for this model."""
+        if self._configuration is None or self._interactions is None:
+            raise Error(
+                "Model configuration or interactions is not initialized."
+            )
+        inter = self._interactions
+        if isinstance(inter, KMCInteractions):
+            return inter._backend(
+                self._configuration.possibleTypes(),
+                cpp_lattice_map.nBasis(),
+                self._configuration,
+            )
+        # Upstream _CoreKMCInteractions caches a single C++ Interactions object;
+        # reset the cache transiently so each model (or redistribution upgrade)
+        # owns an independent C++ Interactions instance.
+        prev_backend = getattr(inter, "_KMCInteractions__backend", None)
+        prev_rc = getattr(inter, "_KMCInteractions__rate_calculator", None)
+        setattr(inter, "_KMCInteractions__backend", None)  # noqa: B010
+        try:
+            return inter._backend(
+                self._configuration.possibleTypes(),
+                cpp_lattice_map.nBasis(),
+                self._configuration,
+            )
+        except Exception:
+            setattr(  # noqa: B010
+                inter, "_KMCInteractions__backend", prev_backend
+            )
+            setattr(  # noqa: B010
+                inter, "_KMCInteractions__rate_calculator", prev_rc
+            )
+            raise
+
     def _ensure_redistribution_backend(self) -> Any:
         """Return a C++ ``RedistributingLatticeModel``, upgrading lazily if needed."""
         existing = getattr(self, "_KMCLatticeModel__backend", None)
@@ -125,10 +160,8 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
             )
         cpp_config = self._configuration._backend()
         cpp_lattice_map = self._configuration._latticeMap()
-        cpp_interactions = self._interactions._backend(
-            self._configuration.possibleTypes(),
-            cpp_lattice_map.nBasis(),
-            self._configuration,
+        cpp_interactions = self._build_fresh_interactions_backend(
+            cpp_lattice_map
         )
         cpp_timer = getattr(self, "_KMCLatticeModel__cpp_timer", None)
         if cpp_timer is None:
@@ -147,12 +180,30 @@ class KMCLatticeModel(_CoreKMCLatticeModel):
         return cpp_model
 
     def _backend(self) -> Any:
-        if (
-            self._redistribution is not None
-            and getattr(self, "_KMCLatticeModel__backend", None) is None
-        ):
+        existing = getattr(self, "_KMCLatticeModel__backend", None)
+        if existing is not None:
+            return existing
+        if self._redistribution is not None:
             return self._ensure_redistribution_backend()
-        return super()._backend()
+        if self._configuration is None or self._interactions is None:
+            raise Error(
+                "Model configuration or interactions is not initialized."
+            )
+        cpp_config = self._configuration._backend()
+        cpp_lattice_map = self._configuration._latticeMap()
+        cpp_interactions = self._build_fresh_interactions_backend(
+            cpp_lattice_map
+        )
+        cpp_timer = _Backend.SimulationTimer()
+        setattr(self, "_KMCLatticeModel__cpp_timer", cpp_timer)  # noqa: B010
+        cpp_model = _Backend.LatticeModel(
+            cpp_config,
+            cpp_timer,
+            cpp_lattice_map,
+            cpp_interactions,
+        )
+        setattr(self, "_KMCLatticeModel__backend", cpp_model)  # noqa: B010
+        return cpp_model
 
     @property
     def redistribution(self) -> RandomRedistribution | None:

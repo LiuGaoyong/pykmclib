@@ -37,6 +37,12 @@ All notable releases of `pykmclib` are linked to their corresponding
     (`runSteps`, `runStepsWithMSD`, `runStepsFused`) and Python
     (`KMCLatticeModel._run_fast`, `step`), raising a clear `Error` instead of
     hanging forever inside upstream `SimulationTimer::propagateTime(0.0)`.
+  - Built an isolated C++ `Interactions` backend per `KMCLatticeModel` (and on
+    `RedistributingLatticeModel` upgrades) in
+    `pykmclib.core.{interactions,model}`, fixing heap corruption in
+    `Process::removeSite` (Linux `SIGABRT`, exit code 134) and stale rate
+    calculator binding when reusing a single `KMCInteractions` instance across
+    multiple models.
   - Validated finite non-negative return values from Python custom rate
     calculators in C++ (`cxx/bindings/ratecalculator.cpp`), raising
     `ValueError` on negative, `NaN`, or `inf` rates.
